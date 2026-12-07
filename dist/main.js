@@ -76686,7 +76686,7 @@ var require_headers3 = __commonJS({
       b4a.write(buf, encodeOct(opts.uid, 6), 108);
       b4a.write(buf, encodeOct(opts.gid, 6), 116);
       encodeSize(opts.size, buf, 124);
-      b4a.write(buf, encodeOct(opts.mtime.getTime() / 1e3 | 0, 11), 136);
+      encodeSize(Math.floor(opts.mtime.getTime() / 1e3) || 0, buf, 136);
       buf[156] = ZERO_OFFSET + toTypeflag(opts.type);
       if (opts.linkname) b4a.write(buf, opts.linkname, 157);
       b4a.copy(USTAR_MAGIC, buf, MAGIC_OFFSET);
@@ -76828,14 +76828,14 @@ var require_headers3 = __commonJS({
       return ZEROS.slice(0, n - val.length) + val + " ";
     }
     function encodeSizeBin(num, buf, off) {
-      buf[off] = 128;
+      buf[off] = num < 0 ? 255 : 128;
       for (let i = 11; i > 0; i--) {
         buf[off + i] = num & 255;
         num = Math.floor(num / 256);
       }
     }
     function encodeSize(num, buf, off) {
-      if (num.toString(8).length > 11) {
+      if (num < 0 || num.toString(8).length > 11) {
         encodeSizeBin(num, buf, off);
       } else {
         b4a.write(buf, encodeOct(num, 11), off);
@@ -76858,7 +76858,7 @@ var require_headers3 = __commonJS({
       for (i = 0; i < l; i++) {
         sum += tuple[i] * Math.pow(256, i);
       }
-      return positive ? sum : -1 * sum;
+      return positive ? sum : -(sum + 1);
     }
     function decodeOct(val, offset, length) {
       val = val.subarray(offset, offset + length);
@@ -76942,6 +76942,7 @@ var require_extract2 = __commonJS({
         this.header = header;
         this.offset = offset;
         this._parent = self2;
+        this.on("error", noop3);
       }
       _read(cb) {
         if (this.header.size === 0) {
@@ -76979,6 +76980,7 @@ var require_extract2 = __commonJS({
         this._longHeader = false;
         this._callback = noop3;
         this._locked = false;
+        this._updating = false;
         this._finished = false;
         this._pax = null;
         this._paxGlobal = null;
@@ -77062,10 +77064,10 @@ var require_extract2 = __commonJS({
             this._gnuLongLinkPath = headers.decodeLongPath(buf, this._filenameEncoding);
             break;
           case "pax-global-header":
-            this._paxGlobal = headers.decodePax(buf);
+            this._paxGlobal = validatePax(headers.decodePax(buf));
             break;
           case "pax-header":
-            this._pax = this._paxGlobal === null ? headers.decodePax(buf) : Object.assign({}, this._paxGlobal, headers.decodePax(buf));
+            this._pax = this._paxGlobal === null ? validatePax(headers.decodePax(buf)) : Object.assign({}, this._paxGlobal, validatePax(headers.decodePax(buf)));
             break;
         }
       }
@@ -77097,10 +77099,17 @@ var require_extract2 = __commonJS({
         return new Source(this, this._header, this._offset);
       }
       _update() {
+        if (this._updating) return;
+        this._updating = true;
+        const done = this._consume();
+        this._updating = false;
+        if (done) this._continueWrite(null);
+      }
+      _consume() {
         while (this._buffer.buffered > 0 && !this.destroying) {
           if (this._missing > 0) {
             if (this._stream !== null) {
-              if (this._consumeStream() === false) return;
+              if (this._consumeStream() === false) return false;
               continue;
             }
             if (this._longHeader === true) {
@@ -77113,9 +77122,9 @@ var require_extract2 = __commonJS({
             continue;
           }
           if (this._buffer.buffered < 512) break;
-          if (this._stream !== null || this._consumeHeader() === false) return;
+          if (this._stream !== null || this._consumeHeader() === false) return false;
         }
-        this._continueWrite(null);
+        return true;
       }
       _continueWrite(err) {
         const cb = this._callback;
@@ -77222,6 +77231,13 @@ var require_extract2 = __commonJS({
     };
     function noop3() {
     }
+    function validatePax(pax) {
+      if (hasNull(pax.path) || hasNull(pax.linkpath)) throw new Error("Invalid tar header: pax path contains a null byte.");
+      return pax;
+    }
+    function hasNull(str) {
+      return typeof str === "string" && str.indexOf("\0") !== -1;
+    }
     function overflow(size) {
       size &= 511;
       return size && 512 - size;
@@ -77295,7 +77311,7 @@ var require_pack2 = __commonJS({
         if (!this._isLinkname) {
           this._pack._encode(this.header);
         }
-        if (this._isVoid) {
+        if (this._isVoid && !this._isLinkname) {
           this._finish();
           this._continuePack(null);
         }
@@ -78421,15 +78437,15 @@ var require_util13 = __commonJS({
       var chr1, chr2, chr3;
       var i = 0;
       while (i < input.length) {
-        chr1 = input.charCodeAt(i++);
+        chr1 = input.charCodeAt(i++) & 255;
         chr2 = input.charCodeAt(i++);
         chr3 = input.charCodeAt(i++);
         line += _base64.charAt(chr1 >> 2);
-        line += _base64.charAt((chr1 & 3) << 4 | chr2 >> 4);
+        line += _base64.charAt((chr1 & 3) << 4 | (chr2 & 255) >> 4);
         if (isNaN(chr2)) {
           line += "==";
         } else {
-          line += _base64.charAt((chr2 & 15) << 2 | chr3 >> 6);
+          line += _base64.charAt((chr2 & 15) << 2 | (chr3 & 255) >> 6);
           line += isNaN(chr3) ? "=" : _base64.charAt(chr3 & 63);
         }
         if (maxline && line.length > maxline) {
@@ -82471,11 +82487,11 @@ var require_prng = __commonJS({
             if (err) {
               return callback(err);
             }
-            callback(null, bytes.toString());
+            callback(null, bytes.toString("binary"));
           });
         };
         ctx.seedFileSync = function(needed) {
-          return _crypto.randomBytes(needed).toString();
+          return _crypto.randomBytes(needed).toString("binary");
         };
       } else {
         ctx.seedFile = function(needed, callback) {
@@ -82919,7 +82935,7 @@ var require_rc2 = __commonJS({
       var T = key.length();
       var T1 = effKeyBits;
       var T8 = Math.ceil(T1 / 8);
-      var TM = 255 >> (T1 & 7);
+      var TM = 255 >> (-T1 & 7);
       var i;
       for (i = T; i < 128; i++) {
         L.putByte(piTable[L.at(i - 1) + L.at(i - T) & 255]);
@@ -83104,6 +83120,7 @@ var require_rc2 = __commonJS({
 var require_jsbn = __commonJS({
   "node_modules/node-forge/lib/jsbn.js"(exports2, module2) {
     var forge = require_forge();
+    require_util13();
     module2.exports = forge.jsbn = forge.jsbn || {};
     var dbits;
     var canary = 244837814094590;
@@ -83151,7 +83168,7 @@ var require_jsbn = __commonJS({
       }
       return c;
     }
-    if (typeof navigator === "undefined") {
+    if (forge.util.isNodejs) {
       BigInteger.prototype.am = am3;
       dbits = 28;
     } else if (j_lm && navigator.appName == "Microsoft Internet Explorer") {
@@ -85673,6 +85690,9 @@ var require_rsa = __commonJS({
         var error2 = new Error("Cannot read private key. ASN.1 object does not contain an RSAPrivateKey.");
         error2.errors = errors;
         throw error2;
+      }
+      if (capture.privateKeyVersion !== "\0" || obj.value.length !== 9) {
+        throw new Error("Cannot read private key. Only two-prime RSAPrivateKey version 0 is supported.");
       }
       var n, e, d, p, q, dP, dQ, qInv;
       n = forge.util.createBuffer(capture.privateKeyModulus).toHex();
@@ -94873,7 +94893,7 @@ var require_log = __commonJS({
     var logger;
     var levelHandlers;
     var f;
-    if (sConsoleLogger !== null && typeof window !== "undefined" && window.location) {
+    if (sConsoleLogger !== null && typeof window !== "undefined" && window.location && window.location.href && typeof URL === "function") {
       query = new URL(window.location.href).searchParams;
       if (query.has("console.level")) {
         forge.log.setLevel(
@@ -96008,7 +96028,7 @@ var require_ssh2 = __commonJS({
     };
     function _addBigIntegerToBuffer(buffer, val) {
       var hexVal = val.toString(16);
-      if (hexVal[0] >= "8") {
+      if (hexVal[0] >= "8" && hexVal.length % 2 === 0) {
         hexVal = "00" + hexVal;
       }
       var bytes = forge.util.hexToBytes(hexVal);
