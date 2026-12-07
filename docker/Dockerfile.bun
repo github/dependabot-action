@@ -1,1 +1,1 @@
-FROM ghcr.io/dependabot/dependabot-updater-bun:v2.0.20261120023504@sha256:37c5739dedff4cb62e8fa87ca984945fc31c6514dc9614af79edb04a9fe6998d
+FROM ghcr.io/dependabot/dependabot-updater-bun:v2.0.20261207155327@sha256:703b7e42970038a24bc2768db7a5180485ddce6fc31006c274b3a84af6fe17fe
