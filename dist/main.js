@@ -78421,15 +78421,15 @@ var require_util13 = __commonJS({
       var chr1, chr2, chr3;
       var i = 0;
       while (i < input.length) {
-        chr1 = input.charCodeAt(i++);
+        chr1 = input.charCodeAt(i++) & 255;
         chr2 = input.charCodeAt(i++);
         chr3 = input.charCodeAt(i++);
         line += _base64.charAt(chr1 >> 2);
-        line += _base64.charAt((chr1 & 3) << 4 | chr2 >> 4);
+        line += _base64.charAt((chr1 & 3) << 4 | (chr2 & 255) >> 4);
         if (isNaN(chr2)) {
           line += "==";
         } else {
-          line += _base64.charAt((chr2 & 15) << 2 | chr3 >> 6);
+          line += _base64.charAt((chr2 & 15) << 2 | (chr3 & 255) >> 6);
           line += isNaN(chr3) ? "=" : _base64.charAt(chr3 & 63);
         }
         if (maxline && line.length > maxline) {
@@ -82471,11 +82471,11 @@ var require_prng = __commonJS({
             if (err) {
               return callback(err);
             }
-            callback(null, bytes.toString());
+            callback(null, bytes.toString("binary"));
           });
         };
         ctx.seedFileSync = function(needed) {
-          return _crypto.randomBytes(needed).toString();
+          return _crypto.randomBytes(needed).toString("binary");
         };
       } else {
         ctx.seedFile = function(needed, callback) {
@@ -82919,7 +82919,7 @@ var require_rc2 = __commonJS({
       var T = key.length();
       var T1 = effKeyBits;
       var T8 = Math.ceil(T1 / 8);
-      var TM = 255 >> (T1 & 7);
+      var TM = 255 >> (-T1 & 7);
       var i;
       for (i = T; i < 128; i++) {
         L.putByte(piTable[L.at(i - 1) + L.at(i - T) & 255]);
@@ -83104,6 +83104,7 @@ var require_rc2 = __commonJS({
 var require_jsbn = __commonJS({
   "node_modules/node-forge/lib/jsbn.js"(exports2, module2) {
     var forge = require_forge();
+    require_util13();
     module2.exports = forge.jsbn = forge.jsbn || {};
     var dbits;
     var canary = 244837814094590;
@@ -83151,7 +83152,7 @@ var require_jsbn = __commonJS({
       }
       return c;
     }
-    if (typeof navigator === "undefined") {
+    if (forge.util.isNodejs) {
       BigInteger.prototype.am = am3;
       dbits = 28;
     } else if (j_lm && navigator.appName == "Microsoft Internet Explorer") {
@@ -85673,6 +85674,9 @@ var require_rsa = __commonJS({
         var error2 = new Error("Cannot read private key. ASN.1 object does not contain an RSAPrivateKey.");
         error2.errors = errors;
         throw error2;
+      }
+      if (capture.privateKeyVersion !== "\0" || obj.value.length !== 9) {
+        throw new Error("Cannot read private key. Only two-prime RSAPrivateKey version 0 is supported.");
       }
       var n, e, d, p, q, dP, dQ, qInv;
       n = forge.util.createBuffer(capture.privateKeyModulus).toHex();
@@ -94873,7 +94877,7 @@ var require_log = __commonJS({
     var logger;
     var levelHandlers;
     var f;
-    if (sConsoleLogger !== null && typeof window !== "undefined" && window.location) {
+    if (sConsoleLogger !== null && typeof window !== "undefined" && window.location && window.location.href && typeof URL === "function") {
       query = new URL(window.location.href).searchParams;
       if (query.has("console.level")) {
         forge.log.setLevel(
@@ -96008,7 +96012,7 @@ var require_ssh2 = __commonJS({
     };
     function _addBigIntegerToBuffer(buffer, val) {
       var hexVal = val.toString(16);
-      if (hexVal[0] >= "8") {
+      if (hexVal[0] >= "8" && hexVal.length % 2 === 0) {
         hexVal = "00" + hexVal;
       }
       var bytes = forge.util.hexToBytes(hexVal);
