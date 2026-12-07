@@ -1,1 +1,1 @@
-FROM ghcr.io/dependabot/dependabot-updater-pre-commit:v2.0.20261120023504@sha256:b784c6a57fff512d21775ce183b5d0d1faf52c5c1a9cde62f371b412711f1d9d
+FROM ghcr.io/dependabot/dependabot-updater-pre-commit:v2.0.20261207155327@sha256:10c49d813f2f0748c51bb8a61835002c0b8bc09abb7dad6b5e2125d57bfee06d
