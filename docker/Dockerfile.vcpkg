@@ -1,1 +1,1 @@
-FROM ghcr.io/dependabot/dependabot-updater-vcpkg:v2.0.20261120023504@sha256:57b6f4c585b536cac7399cd5b07c7d799659e4801cbed312d25b4b60faa3c462
+FROM ghcr.io/dependabot/dependabot-updater-vcpkg:v2.0.20261207155327@sha256:d3af61d09fa69522a5e384f20274355e980a8b258d65e6e97f6380688e0fb78e

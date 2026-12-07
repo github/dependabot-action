@@ -1,1 +1,1 @@
-FROM ghcr.io/dependabot/dependabot-updater-dotnet-sdk:v2.0.20261120023504@sha256:c63aefe1d3806aa5f4d794de1aedec525db02404e5370a6d59fd3de1c212bfd7
+FROM ghcr.io/dependabot/dependabot-updater-dotnet-sdk:v2.0.20261207155327@sha256:a0cf927edd054e38f092c6ea053e1b33c44fcd43e7f1eaf1c421b9f32cdb1572
