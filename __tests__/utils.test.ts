@@ -1,6 +1,7 @@
 import {
   base64DecodeDependencyFile,
   extractUpdaterSha,
+  isDockerVersionSupported,
   validImageRepository
 } from '../src/utils'
 
@@ -86,5 +87,43 @@ describe('validImageRepository', () => {
     const image = 'docker.com/dependabot/dependabot-updater-npm'
     const result = validImageRepository(image)
     expect(result).toBeFalsy()
+  })
+})
+
+describe('isDockerVersionSupported', () => {
+  test.each([
+    [{Version: '20.10.24', ApiVersion: '1.41'}, false],
+    [{Version: '20.10.24+dfsg1', ApiVersion: '1.41'}, false],
+    [{Version: '1.13.1', ApiVersion: '1.26'}, false],
+    [{Version: '23.0.0', ApiVersion: '1.42'}, true],
+    [{Version: '27.3.1', ApiVersion: '1.47'}, true]
+  ])('compares the Docker version %j', (info, expected) => {
+    expect(isDockerVersionSupported(info)).toBe(expected)
+  })
+
+  test.each([
+    [{ApiVersion: '1.41'}, false],
+    [{ApiVersion: '1.42'}, true],
+    [{Version: 'dev', ApiVersion: '1.41'}, false],
+    [{Version: 'dev', ApiVersion: '2.0'}, true]
+  ])('falls back to the API version %j', (info, expected) => {
+    expect(isDockerVersionSupported(info)).toBe(expected)
+  })
+
+  test('treats Podman as supported', () => {
+    expect(
+      isDockerVersionSupported({
+        Version: '4.9.3',
+        ApiVersion: '1.41',
+        Components: [{Name: 'Podman Engine'}]
+      })
+    ).toBe(true)
+  })
+
+  test('does not block when the version cannot be parsed', () => {
+    expect(isDockerVersionSupported({})).toBe(true)
+    expect(isDockerVersionSupported({Version: 'dev', ApiVersion: ''})).toBe(
+      true
+    )
   })
 })
