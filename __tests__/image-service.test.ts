@@ -13,6 +13,17 @@ describe('ImageService', () => {
       )
     })
   })
+
+  describe('getDockerVersion', () => {
+    test('it returns null when the version cannot be retrieved', async () => {
+      const docker = new Docker()
+      jest
+        .spyOn(docker, 'version')
+        .mockRejectedValue(new Error('connect ENOENT'))
+
+      await expect(ImageService.getDockerVersion(docker)).resolves.toBeNull()
+    })
+  })
 })
 
 describe('ImageService.fetchImageWithRetry', () => {

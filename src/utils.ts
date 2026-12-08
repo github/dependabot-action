@@ -42,6 +42,41 @@ export const extractUpdaterSha = (updaterImage: string): string | null => {
   return match ? match[1] : null
 }
 
+export const MIN_DOCKER_MAJOR_VERSION = 23
+// Docker 23.0 shipped Engine API 1.42
+const MIN_DOCKER_API_VERSION: [number, number] = [1, 42]
+
+export type DockerVersionInfo = {
+  Version?: string
+  ApiVersion?: string
+  Components?: Array<{Name?: string}>
+}
+
+/**
+ * @param info - Version details reported by the container engine
+ * @returns False only when the engine is confidently identified as Docker older than v23
+ */
+export const isDockerVersionSupported = (info: DockerVersionInfo): boolean => {
+  // Podman reports its own version and an older compat API version, but can pull zstd images
+  if (info.Components?.some(c => /podman/i.test(c.Name ?? ''))) {
+    return true
+  }
+
+  const version = info.Version?.match(/^(\d+)\.\d+/)
+  if (version) {
+    return Number(version[1]) >= MIN_DOCKER_MAJOR_VERSION
+  }
+
+  const api = info.ApiVersion?.match(/^(\d+)\.(\d+)/)
+  if (api) {
+    const [major, minor] = [Number(api[1]), Number(api[2])]
+    const [minMajor, minMinor] = MIN_DOCKER_API_VERSION
+    return major > minMajor || (major === minMajor && minor >= minMinor)
+  }
+
+  return true
+}
+
 /**
  * @param imageName - Image string including repository
  * @returns True if the given imageName is from a permissible repository

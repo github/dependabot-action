@@ -78,6 +78,39 @@ describe('run', () => {
       context = new Context()
     })
 
+    test('it does not warn when Docker is v23 or higher', async () => {
+      jest
+        .spyOn(ImageService, 'getDockerVersion')
+        .mockResolvedValueOnce({Version: '24.0.7', ApiVersion: '1.43'} as any)
+
+      await run(context)
+
+      expect(core.warning).not.toHaveBeenCalledWith(
+        expect.stringContaining('Docker')
+      )
+    })
+
+    test('it warns without failing when Docker is older than v23', async () => {
+      jest
+        .spyOn(ImageService, 'getDockerVersion')
+        .mockResolvedValueOnce({Version: '20.10.24', ApiVersion: '1.41'} as any)
+
+      await run(context)
+
+      expect(core.warning).toHaveBeenCalledWith(
+        expect.stringContaining(
+          'Docker 20.10.24 detected. Docker versions older than v23 are deprecated'
+        )
+      )
+      expect(core.warning).toHaveBeenCalledWith(
+        expect.stringContaining('February 1, 2027')
+      )
+      expect(core.setFailed).not.toHaveBeenCalled()
+      expect(core.info).toHaveBeenCalledWith(
+        expect.stringContaining('🤖 ~ finished ~')
+      )
+    })
+
     test('it signs off at completion without any errors', async () => {
       await run(context)
 

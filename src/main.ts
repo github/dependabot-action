@@ -11,6 +11,7 @@ import {PROXY_IMAGE_NAME, updaterImageName} from './docker-tags'
 import {ImageService, MetricReporter} from './image-service'
 import {getJobParameters} from './inputs'
 import {Updater} from './updater'
+import {isDockerVersionSupported} from './utils'
 
 type Context = typeof github.context
 
@@ -24,6 +25,8 @@ const FALLBACK_CONTAINER_REGISTRY =
   'dependabot-acr-apim-production.azure-api.net'
 const FEATURE_DISABLE_GHCR_PULL = 'disable-ghcr-pull'
 const FEATURE_PULL_FROM_AZURE = 'azure-registry-backup'
+const DOCKER_VERSION_CHANGELOG_URL =
+  'https://github.blog/changelog/2026-12-08-dependabot-will-require-docker-v23-or-higher-ga/'
 
 let jobId: number
 
@@ -123,6 +126,8 @@ export async function run(context: Context): Promise<void> {
         core.info('Adding GitHub Packages credential')
         credentials.push(packagesCred)
       }
+
+      await checkDockerVersion()
 
       core.startGroup('Pulling updater images')
       let imagesPulled = false
@@ -452,6 +457,20 @@ async function failJob(
   await apiClient.markJobAsProcessed()
   setFailed(message, error)
   botSay('finished: error reported to Dependabot')
+}
+
+async function checkDockerVersion(): Promise<void> {
+  const info = await ImageService.getDockerVersion()
+  if (!info || isDockerVersionSupported(info)) {
+    return
+  }
+
+  const detected = info.Version || `API ${info.ApiVersion}`
+  core.warning(
+    `Docker ${detected} detected. Docker versions older than v23 are deprecated for Dependabot, ` +
+      `and support will be removed on February 1, 2027. Please upgrade Docker on this runner to v23 or higher. ` +
+      `See ${DOCKER_VERSION_CHANGELOG_URL}`
+  )
 }
 
 function botSay(message: string): void {
