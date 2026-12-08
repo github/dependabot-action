@@ -78,36 +78,50 @@ describe('run', () => {
       context = new Context()
     })
 
-    test('it does not warn when Docker is v23 or higher', async () => {
+    test('it proceeds when Docker is v23 or higher', async () => {
+      const pullSpy = jest.spyOn(ImageService, 'pull')
       jest
         .spyOn(ImageService, 'getDockerVersion')
         .mockResolvedValueOnce({Version: '24.0.7', ApiVersion: '1.43'} as any)
 
       await run(context)
 
-      expect(core.warning).not.toHaveBeenCalledWith(
-        expect.stringContaining('Docker')
-      )
+      expect(core.setFailed).not.toHaveBeenCalled()
+      expect(reportJobErrorSpy).not.toHaveBeenCalled()
+      expect(pullSpy).toHaveBeenCalled()
     })
 
-    test('it warns without failing when Docker is older than v23', async () => {
+    test('it proceeds when the Docker version is unknown', async () => {
+      const pullSpy = jest.spyOn(ImageService, 'pull')
+      jest.spyOn(ImageService, 'getDockerVersion').mockResolvedValueOnce(null)
+
+      await run(context)
+
+      expect(core.setFailed).not.toHaveBeenCalled()
+      expect(reportJobErrorSpy).not.toHaveBeenCalled()
+      expect(pullSpy).toHaveBeenCalled()
+    })
+
+    test('it fails the job without pulling images when Docker is older than v23', async () => {
+      const pullSpy = jest.spyOn(ImageService, 'pull')
       jest
         .spyOn(ImageService, 'getDockerVersion')
         .mockResolvedValueOnce({Version: '20.10.24', ApiVersion: '1.41'} as any)
 
       await run(context)
 
-      expect(core.warning).toHaveBeenCalledWith(
-        expect.stringContaining(
-          'Docker 20.10.24 detected. Docker versions older than v23 are deprecated'
-        )
-      )
-      expect(core.warning).toHaveBeenCalledWith(
-        expect.stringContaining('February 1, 2027')
-      )
-      expect(core.setFailed).not.toHaveBeenCalled()
-      expect(core.info).toHaveBeenCalledWith(
-        expect.stringContaining('🤖 ~ finished ~')
+      expect(pullSpy).not.toHaveBeenCalled()
+      expect(reportJobErrorSpy).toHaveBeenCalledWith({
+        'error-type': 'actions_workflow_image',
+        'error-details': {
+          'action-error': expect.stringContaining(
+            'Docker 20.10.24 detected. Dependabot requires Docker v23 or higher.'
+          )
+        }
+      })
+      expect(markJobAsProcessedSpy).toHaveBeenCalled()
+      expect(core.setFailed).toHaveBeenCalledWith(
+        expect.stringContaining('Unsupported Docker version')
       )
     })
 
