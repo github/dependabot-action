@@ -102438,7 +102438,9 @@ async function run(context3) {
         info("Adding GitHub Packages credential");
         credentials.push(packagesCred);
       }
-      await checkDockerVersion();
+      if (!await checkDockerVersion(apiClient)) {
+        return;
+      }
       startGroup("Pulling updater images");
       let imagesPulled = false;
       let pullError = new Error("No image source was configured");
@@ -102671,15 +102673,21 @@ async function failJob(apiClient, message, error2, errorType = "actions_workflow
   setFailed2(message, error2);
   botSay("finished: error reported to Dependabot");
 }
-async function checkDockerVersion() {
+async function checkDockerVersion(apiClient) {
   const info2 = await ImageService.getDockerVersion();
   if (!info2 || isDockerVersionSupported(info2)) {
-    return;
+    return true;
   }
   const detected = info2.Version || `API ${info2.ApiVersion}`;
-  warning(
-    `Docker ${detected} detected. Docker versions older than v23 are deprecated for Dependabot, and support will be removed on February 1, 2027. Please upgrade Docker on this runner to v23 or higher. See ${DOCKER_VERSION_CHANGELOG_URL}`
+  await failJob(
+    apiClient,
+    "Unsupported Docker version",
+    new Error(
+      `Docker ${detected} detected. Dependabot requires Docker v23 or higher. Please upgrade Docker on this runner. See ${DOCKER_VERSION_CHANGELOG_URL}`
+    ),
+    "actions_workflow_image" /* Image */
   );
+  return false;
 }
 function botSay(message) {
   info(`\u{1F916} ~ ${message} ~`);
