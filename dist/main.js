@@ -101511,6 +101511,24 @@ var extractUpdaterSha = (updaterImage) => {
   const match = updaterImage.match(/:([^:]*)$/);
   return match ? match[1] : null;
 };
+var MIN_DOCKER_MAJOR_VERSION = 23;
+var MIN_DOCKER_API_VERSION = [1, 42];
+var isDockerVersionSupported = (info2) => {
+  if (info2.Components?.some((c) => /podman/i.test(c.Name ?? ""))) {
+    return true;
+  }
+  const version = info2.Version?.match(/^(\d+)\.\d+/);
+  if (version) {
+    return Number(version[1]) >= MIN_DOCKER_MAJOR_VERSION;
+  }
+  const api = info2.ApiVersion?.match(/^(\d+)\.(\d+)/);
+  if (api) {
+    const [major, minor] = [Number(api[1]), Number(api[2])];
+    const [minMajor, minMinor] = MIN_DOCKER_API_VERSION;
+    return major > minMajor || major === minMajor && minor >= minMinor;
+  }
+  return true;
+};
 var validImageRepository = (imageName) => {
   return imageName.startsWith("ghcr.io/") || imageName.startsWith("docker.pkg.github.com/") || AZURE_REGISTRY_RE.test(imageName);
 };
@@ -101535,6 +101553,17 @@ function getOrgFromImage(imageName) {
   return "unknown";
 }
 var ImageService = {
+  /** Returns the container engine's version details, or null if they can't be retrieved. */
+  async getDockerVersion(docker = new import_dockerode.default()) {
+    try {
+      return await docker.version();
+    } catch (error2) {
+      debug(
+        `Unable to determine Docker version: ${error2.message}`
+      );
+      return null;
+    }
+  },
   async pull(imageName, sendMetric, force = false) {
     if (!validImageRepository(imageName)) {
       throw new Error(
@@ -102344,6 +102373,7 @@ var DependabotErrorType = /* @__PURE__ */ ((DependabotErrorType2) => {
 var FALLBACK_CONTAINER_REGISTRY = "dependabot-acr-apim-production.azure-api.net";
 var FEATURE_DISABLE_GHCR_PULL = "disable-ghcr-pull";
 var FEATURE_PULL_FROM_AZURE = "azure-registry-backup";
+var DOCKER_VERSION_CHANGELOG_URL = "https://github.blog/changelog/2026-12-08-dependabot-will-require-docker-v23-or-higher-ga/";
 var jobId;
 async function run(context3) {
   try {
@@ -102408,6 +102438,7 @@ async function run(context3) {
         info("Adding GitHub Packages credential");
         credentials.push(packagesCred);
       }
+      await checkDockerVersion();
       startGroup("Pulling updater images");
       let imagesPulled = false;
       let pullError = new Error("No image source was configured");
@@ -102639,6 +102670,16 @@ async function failJob(apiClient, message, error2, errorType = "actions_workflow
   await apiClient.markJobAsProcessed();
   setFailed2(message, error2);
   botSay("finished: error reported to Dependabot");
+}
+async function checkDockerVersion() {
+  const info2 = await ImageService.getDockerVersion();
+  if (!info2 || isDockerVersionSupported(info2)) {
+    return;
+  }
+  const detected = info2.Version || `API ${info2.ApiVersion}`;
+  warning(
+    `Docker ${detected} detected. Docker versions older than v23 are deprecated for Dependabot, and support will be removed on February 1, 2027. Please upgrade Docker on this runner to v23 or higher. See ${DOCKER_VERSION_CHANGELOG_URL}`
+  );
 }
 function botSay(message) {
   info(`\u{1F916} ~ ${message} ~`);

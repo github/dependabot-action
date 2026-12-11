@@ -34,6 +34,20 @@ export function getOrgFromImage(imageName: string): string {
 
 /** Fetch the configured updater image, if it isn't already available. */
 export const ImageService = {
+  /** Returns the container engine's version details, or null if they can't be retrieved. */
+  async getDockerVersion(
+    docker = new Docker()
+  ): Promise<Docker.DockerVersion | null> {
+    try {
+      return await docker.version()
+    } catch (error: unknown) {
+      core.debug(
+        `Unable to determine Docker version: ${(error as Error).message}`
+      )
+      return null
+    }
+  },
+
   async pull(
     imageName: string,
     sendMetric?: MetricReporter,
