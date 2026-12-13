@@ -1,1 +1,1 @@
-FROM ghcr.io/dependabot/dependabot-updater-nuget:v2.0.20261210043050@sha256:6b1ea4556a39b23ca11e5b512198177cc1551ab6d45aa899e226ceeb93c40894
+FROM ghcr.io/dependabot/dependabot-updater-nuget:v2.0.20261212030754@sha256:e21133b7b7e3e552f95a50f334ba0a512cbefa11c1e1354c3c87543c7f5877fa

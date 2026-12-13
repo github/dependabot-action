@@ -1,1 +1,1 @@
-FROM ghcr.io/dependabot/dependabot-updater-conda:v2.0.20261210043050@sha256:5c65a0eb2c6eeae7abb982fb8f4e8e0e88c671e2e83966a8d253f132c2ec1523
+FROM ghcr.io/dependabot/dependabot-updater-conda:v2.0.20261212030754@sha256:a219f588a9060e42465b7f3c12f14bbae7a538b598dbdfe924a77eaedbc32486
