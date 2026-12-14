@@ -127,7 +127,9 @@ export async function run(context: Context): Promise<void> {
         credentials.push(packagesCred)
       }
 
-      await checkDockerVersion()
+      if (!(await checkDockerVersion(apiClient))) {
+        return
+      }
 
       core.startGroup('Pulling updater images')
       let imagesPulled = false
@@ -459,18 +461,24 @@ async function failJob(
   botSay('finished: error reported to Dependabot')
 }
 
-async function checkDockerVersion(): Promise<void> {
+/** Fails the job and returns false if the runner's Docker is older than the minimum supported version. */
+async function checkDockerVersion(apiClient: ApiClient): Promise<boolean> {
   const info = await ImageService.getDockerVersion()
   if (!info || isDockerVersionSupported(info)) {
-    return
+    return true
   }
 
   const detected = info.Version || `API ${info.ApiVersion}`
-  core.warning(
-    `Docker ${detected} detected. Docker versions older than v23 are deprecated for Dependabot, ` +
-      `and support will be removed on February 1, 2027. Please upgrade Docker on this runner to v23 or higher. ` +
-      `See ${DOCKER_VERSION_CHANGELOG_URL}`
+  await failJob(
+    apiClient,
+    'Unsupported Docker version',
+    new Error(
+      `Docker ${detected} detected. Dependabot requires Docker v23 or higher. ` +
+        `Please upgrade Docker on this runner. See ${DOCKER_VERSION_CHANGELOG_URL}`
+    ),
+    DependabotErrorType.Image
   )
+  return false
 }
 
 function botSay(message: string): void {
