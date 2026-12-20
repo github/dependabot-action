@@ -79514,16 +79514,17 @@ var require_cipherModes = __commonJS({
       this._R = 3774873600;
     };
     modes.gcm.prototype.start = function(options) {
-      if (!("iv" in options)) {
+      var iv = toGcmBuffer(options.iv);
+      if (iv === null || iv.length() === 0) {
         throw new Error("Invalid IV parameter.");
       }
-      var iv = forge.util.createBuffer(options.iv);
       this._cipherLength = 0;
-      var additionalData;
-      if ("additionalData" in options) {
-        additionalData = forge.util.createBuffer(options.additionalData);
-      } else {
-        additionalData = forge.util.createBuffer();
+      var additionalData = forge.util.createBuffer();
+      if (options.additionalData !== void 0 && options.additionalData !== null) {
+        additionalData = toGcmBuffer(options.additionalData);
+        if (additionalData === null) {
+          throw new Error("Invalid additional data parameter.");
+        }
       }
       if (options.tagLength !== void 0 && options.tagLength !== null) {
         this._tagLength = Number(options.tagLength);
@@ -79790,6 +79791,12 @@ var require_cipherModes = __commonJS({
         iv = ints;
       }
       return iv;
+    }
+    function toGcmBuffer(value) {
+      if (typeof value === "string" || forge.util.isArrayBuffer(value) || forge.util.isArrayBufferView(value) || typeof value === "object" && value !== null && typeof value.data === "string" && typeof value.read === "number") {
+        return forge.util.createBuffer(value);
+      }
+      return null;
     }
     function inc32(block) {
       block[block.length - 1] = block[block.length - 1] + 1 & 4294967295;
@@ -80488,7 +80495,7 @@ var require_asn1 = __commonJS({
               decodeBitStrings: false,
               maxDepth: options.maxDepth
             };
-            var composed = _fromDer(bytes, remaining, depth + 1, subOptions);
+            var composed = _fromDer(bytes, length - 1, depth + 1, subOptions);
             var used = start - bytes.length();
             remaining -= used;
             if (type == asn1.Type.BITSTRING) {
@@ -80588,6 +80595,11 @@ var require_asn1 = __commonJS({
       return bytes;
     };
     asn1.oidToDer = function(oid) {
+      if (!/^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))+$/.test(oid)) {
+        throw new Error(
+          "Invalid OID; expected two or more decimal arcs separated by dots."
+        );
+      }
       var values = oid.split(".");
       var bytes = forge.util.createBuffer();
       var first = parseInt(values[0], 10);
@@ -83083,11 +83095,19 @@ var require_rc2 = __commonJS({
                 rval = pad(8, _output, !encrypt);
               } else {
                 var len = _output.length();
-                var count = _output.at(len - 1);
-                if (count > len) {
-                  rval = false;
-                } else {
-                  _output.truncate(count);
+                if (len > 0) {
+                  var count = _output.at(len - 1);
+                  if (count === 0 || count > 8 || count > len) {
+                    rval = false;
+                  }
+                  for (var i2 = 2; rval && i2 <= count; ++i2) {
+                    if (_output.at(len - i2) !== count) {
+                      rval = false;
+                    }
+                  }
+                  if (rval) {
+                    _output.truncate(count);
+                  }
                 }
               }
             }
@@ -85116,6 +85136,18 @@ var require_rsa = __commonJS({
     };
     var _modPow = function(x, key, pub) {
       if (pub) {
+        if (key.e.compareTo(BigInteger.ONE) <= 0 || !key.e.testBit(0)) {
+          throw new Error("Invalid RSA public key; the public exponent must be an odd number of at least 3.");
+        }
+        var nBits = key.n.bitLength();
+        if (nBits > 16384) {
+          throw new Error(
+            "Invalid RSA public key; the modulus is larger than 16384 bits."
+          );
+        }
+        if (key.e.compareTo(key.n) >= 0 || nBits > 3072 && key.e.bitLength() > 64) {
+          throw new Error("Invalid RSA public key; the public exponent is too large for the modulus.");
+        }
         return x.modPow(key.e, key.n);
       }
       if (!key.p || !key.q) {
@@ -85201,6 +85233,13 @@ var require_rsa = __commonJS({
         bits = parseInt(bits, 10);
       }
       bits = bits || 2048;
+      if (typeof bits !== "number" || !isFinite(bits) || bits < 256 || Math.floor(bits) !== bits) {
+        throw new Error("Invalid RSA modulus size; it must be an integer of at least 256 bits.");
+      }
+      e = e || 65537;
+      if (typeof e !== "number" || e < 3 || e > 4294967295 || e % 2 !== 1) {
+        throw new Error("Invalid RSA public exponent; it must be an odd integer from 3 to 2^32 - 1.");
+      }
       options = options || {};
       var prng = options.prng || forge.random;
       var rng = {
@@ -85220,7 +85259,7 @@ var require_rsa = __commonJS({
           state: 0,
           bits,
           rng,
-          eInt: e || 65537,
+          eInt: e,
           e: new BigInteger(null),
           p: null,
           q: null,
@@ -85230,7 +85269,7 @@ var require_rsa = __commonJS({
           num: null,
           keys: null
         };
-        rval.e.fromInt(rval.eInt);
+        rval.e.fromString(e.toString(16), 16);
       } else {
         throw new Error("Invalid key generation algorithm: " + algorithm);
       }
@@ -86084,6 +86123,12 @@ var require_pbe = __commonJS({
     var pki2 = forge.pki = forge.pki || {};
     module2.exports = pki2.pbe = forge.pbe = forge.pbe || {};
     var oids = pki2.oids;
+    pki2.pbe.maxIterations = 1e6;
+    function _checkMaxIterations(count, name) {
+      if (count > pki2.pbe.maxIterations) {
+        throw new Error(name + " iteration count is greater than the maximum of " + pki2.pbe.maxIterations + " (pbe.maxIterations).");
+      }
+    }
     var encryptedPrivateKeyValidator = {
       name: "EncryptedPrivateKeyInfo",
       tagClass: asn1.Class.UNIVERSAL,
@@ -86659,6 +86704,7 @@ var require_pbe = __commonJS({
       var salt = capture.kdfSalt;
       var count = forge.util.createBuffer(capture.kdfIterationCount);
       count = count.getInt(count.length() << 3);
+      _checkMaxIterations(count, "PBES2");
       var dkLen;
       var cipherFn;
       switch (pki2.oids[oid]) {
@@ -86701,6 +86747,7 @@ var require_pbe = __commonJS({
       var salt = forge.util.createBuffer(capture.salt);
       var count = forge.util.createBuffer(capture.iterations);
       count = count.getInt(count.length() << 3);
+      _checkMaxIterations(count, "PKCS#12 PBE");
       var dkLen, dIvLen, cipherFn;
       switch (oid) {
         case pki2.oids["pbeWithSHAAnd3-KeyTripleDES-CBC"]:
@@ -87291,7 +87338,7 @@ var require_pss = __commonJS({
         if (db.charCodeAt(checkLen) !== 1) {
           throw new Error("Inconsistent PSS signature, 0x01 marker not found");
         }
-        var salt = db.substr(-sLen);
+        var salt = db.substr(db.length - sLen);
         var m_ = new forge.util.ByteBuffer();
         m_.fillWithByte(0, 8);
         m_.putBytes(mHash);
@@ -88813,9 +88860,9 @@ var require_x509 = __commonJS({
             }
           } else if (altName.type === 8) {
             if (altName.oid) {
-              value = asn1.oidToDer(asn1.oidToDer(altName.oid));
+              value = asn1.oidToDer(altName.oid).getBytes();
             } else {
-              value = asn1.oidToDer(value);
+              value = asn1.oidToDer(value).getBytes();
             }
           }
           e.value.value.push(asn1.create(
@@ -88899,9 +88946,9 @@ var require_x509 = __commonJS({
             }
           } else if (altName.type === 8) {
             if (altName.oid) {
-              value = asn1.oidToDer(asn1.oidToDer(altName.oid));
+              value = asn1.oidToDer(altName.oid).getBytes();
             } else {
-              value = asn1.oidToDer(value);
+              value = asn1.oidToDer(value).getBytes();
             }
           }
           fullNameGeneralNames.value.push(asn1.create(
@@ -89402,6 +89449,7 @@ var require_x509 = __commonJS({
               break;
             case 4:
               st.attributes = _canonicalAttributes(subtree.attributes);
+              st.supported = st.attributes !== null;
               break;
             case 7:
               st.value = subtree.value;
@@ -89428,11 +89476,50 @@ var require_x509 = __commonJS({
       }
       return false;
     }
+    function _decodeAttributeValue(value, type) {
+      if (type === asn1.Type.UTF8) {
+        try {
+          return forge.util.decodeUtf8(value);
+        } catch (ex) {
+          return null;
+        }
+      }
+      if (type === asn1.Type.BMPSTRING) {
+        return /[\ud800-\udfff]/.test(value) ? null : value;
+      }
+      if (type === 28) {
+        if (value.length % 4 !== 0) {
+          return null;
+        }
+        var rval = "";
+        for (var i = 0; i < value.length; i += 4) {
+          if (value.charCodeAt(i) !== 0 || value.charCodeAt(i + 1) > 16) {
+            return null;
+          }
+          var c = value.charCodeAt(i + 1) << 16 | value.charCodeAt(i + 2) << 8 | value.charCodeAt(i + 3);
+          if (c >= 55296 && c <= 57343) {
+            return null;
+          }
+          if (c > 65535) {
+            c -= 65536;
+            rval += String.fromCharCode(55296 + (c >> 10), 56320 + (c & 1023));
+          } else {
+            rval += String.fromCharCode(c);
+          }
+        }
+        return rval;
+      }
+      return value;
+    }
     function _canonicalAttributes(attrs) {
       var rval = [];
       for (var i = 0; i < attrs.length; ++i) {
         var value = attrs[i].value;
         if (typeof value === "string") {
+          value = _decodeAttributeValue(value, attrs[i].valueTagClass);
+          if (value === null) {
+            return null;
+          }
           value = value.replace(/[ \t\n\v\f\r]+/g, " ");
           if (value.charAt(0) === " ") {
             value = value.substr(1);
@@ -89452,10 +89539,13 @@ var require_x509 = __commonJS({
       if (typeof value !== "string") {
         return false;
       }
+      if (value.charAt(value.length - 1) === ".") {
+        value = value.substr(0, value.length - 1);
+      }
       var labels = false;
       for (var i = 0; i < value.length; ++i) {
         var c = value.charAt(i);
-        if (/[a-zA-Z0-9_]/.test(c)) {
+        if (/[a-zA-Z0-9_]/.test(c) || c === "*" && value.indexOf(".") > i) {
           continue;
         }
         if (i > 0 && i < value.length - 1) {
@@ -89487,14 +89577,14 @@ var require_x509 = __commonJS({
       var hasDnsName = false;
       for (i = 0; i < cert.extensions.length; ++i) {
         var san = cert.extensions[i];
-        if (san.id !== "2.5.29.17") {
+        if (san.id !== "2.5.29.17" && san.id !== "2.5.29.7") {
           continue;
         }
         var altNames = san.altNames || [];
         for (var n = 0; n < altNames.length; ++n) {
           var altName = altNames[n];
           var value = altName.value;
-          if (altName.type === 2) {
+          if (altName.type === 2 && san.id === "2.5.29.17") {
             hasDnsName = true;
           }
           switch (altName.type) {
@@ -89515,8 +89605,12 @@ var require_x509 = __commonJS({
       }
       if (leaf && !hasDnsName) {
         for (i = 0; i < attrs.length; ++i) {
-          if (attrs[i].type === oids.commonName && _isHostName(attrs[i].value)) {
-            _addConstrainedName(rval, 2, attrs[i].value);
+          if (attrs[i].type !== oids.commonName || typeof attrs[i].value !== "string") {
+            continue;
+          }
+          var cn = _decodeAttributeValue(attrs[i].value, attrs[i].valueTagClass);
+          if (_isHostName(cn)) {
+            _addConstrainedName(rval, 2, cn);
           }
         }
       }
@@ -89542,13 +89636,16 @@ var require_x509 = __commonJS({
           }
           break;
         case 4:
-          ok = forge.util.isArray(value);
-          if (ok) {
+          if (forge.util.isArray(value)) {
             name.attributes = _canonicalAttributes(value);
+            ok = name.attributes !== null;
           }
           break;
         case 6:
           var m = typeof value === "string" && /^[a-zA-Z][a-zA-Z0-9+.\-]*:\/\/([^\/?#]*)/.exec(value);
+          if (m && /[^\x21-\x7e]|\\/.test(m[1])) {
+            m = null;
+          }
           if (m) {
             var host = m[1].substr(m[1].lastIndexOf("@") + 1);
             if (host.charAt(0) === "[") {
@@ -89560,7 +89657,7 @@ var require_x509 = __commonJS({
               }
               name.host = host.toLowerCase();
             }
-            ok = host.length > 0;
+            ok = host.length > 0 && host.indexOf("%") === -1;
           }
           break;
         case 7:
@@ -89573,6 +89670,15 @@ var require_x509 = __commonJS({
         names.unsupported[type] = true;
       }
     }
+    function _trimHost(host) {
+      if (typeof host === "string" && host.charAt(host.length - 1) === ".") {
+        return host.substr(0, host.length - 1);
+      }
+      return host;
+    }
+    function _isMalformedHost(host) {
+      return typeof host === "string" && (host === "." || host.substr(host.length - 2) === "..");
+    }
     function _hostMatchesConstraint(host, base) {
       if (base.length === 0) {
         return true;
@@ -89583,8 +89689,8 @@ var require_x509 = __commonJS({
       return host === base;
     }
     function _nameMatchesConstraint(name, subtree) {
-      var value = name.host;
-      var base = subtree.host;
+      var value = _trimHost(name.host);
+      var base = _trimHost(subtree.host);
       var i;
       switch (name.type) {
         case 1:
@@ -89630,6 +89736,27 @@ var require_x509 = __commonJS({
       }
       return false;
     }
+    function _wildcardMatchesConstraint(name, subtree) {
+      var host = name.host;
+      if (name.type !== 2 || typeof host !== "string") {
+        return false;
+      }
+      var dot = host.indexOf(".");
+      var label = dot === -1 ? host : host.substr(0, dot);
+      if (label.indexOf("*") === -1) {
+        return false;
+      }
+      var base = subtree.host;
+      var bdot = base.indexOf(".");
+      var blabel = bdot === -1 ? base : base.substr(0, bdot);
+      if (blabel.length === 0) {
+        return false;
+      }
+      return _nameMatchesConstraint(
+        { type: 2, host: blabel + host.substr(label.length) },
+        subtree
+      );
+    }
     function _nameToString(name) {
       if (name.type === 4) {
         var parts = [];
@@ -89656,6 +89783,11 @@ var require_x509 = __commonJS({
       var nc;
       var subtree;
       var typeName;
+      for (k = 0; k < names.length; ++k) {
+        if (_isMalformedHost(names[k].host)) {
+          subject.unsupported[names[k].type] = true;
+        }
+      }
       for (i = 0; i < count && work.checks <= _maxNameConstraintChecks; ++i) {
         nc = constraints[i];
         work.checks += (names.length + 1) * (nc.invalid ? 1 : nc.permitted.length + nc.excluded.length + 1);
@@ -89677,7 +89809,7 @@ var require_x509 = __commonJS({
         var all = nc.permitted.concat(nc.excluded);
         for (n = 0; n < all.length; ++n) {
           subtree = all[n];
-          if (subtree.type in subject.unsupported || !subtree.supported && subtree.type in subject.types) {
+          if (subtree.type in subject.unsupported || (!subtree.supported || _isMalformedHost(subtree.host)) && subtree.type in subject.types) {
             typeName = _generalNameTypes[subtree.type] || String(subtree.type);
             return {
               message: "Certificate name constraint of type " + typeName + " is not supported.",
@@ -89710,7 +89842,7 @@ var require_x509 = __commonJS({
           }
           for (n = 0; n < nc.excluded.length; ++n) {
             subtree = nc.excluded[n];
-            if (subtree.type === name.type && _nameMatchesConstraint(name, subtree)) {
+            if (subtree.type === name.type && (_nameMatchesConstraint(name, subtree) || _wildcardMatchesConstraint(name, subtree))) {
               return {
                 message: "Certificate subject name is excluded by a name constraint.",
                 error: pki2.certificateError.bad_certificate,
@@ -89738,12 +89870,13 @@ var require_x509 = __commonJS({
       var ncCount = [];
       var ncWork = { checks: 0 };
       var last = certs[certs.length - 1];
-      if (last && !last.isIssuer(last)) {
+      if (last) {
         var anchors = caStore.getIssuer(last);
         anchors = anchors ? forge.util.isArray(anchors) ? anchors.slice() : [anchors] : [];
+        var lastDer = last.isIssuer(last) ? asn1.toDer(pki2.certificateToAsn1(last)).getBytes() : null;
         for (var ai = 0; ai < anchors.length; ++ai) {
           var anchorNc = _getNameConstraints(anchors[ai]);
-          if (anchorNc.length > 0) {
+          if (anchorNc.length > 0 && (lastDer === null || lastDer !== asn1.toDer(pki2.certificateToAsn1(anchors[ai])).getBytes())) {
             var anchorVerified = false;
             try {
               anchorVerified = anchors[ai].verify(last);
@@ -89835,14 +89968,21 @@ var require_x509 = __commonJS({
             basicConstraints: true,
             nameConstraints: true
           };
+          var seen = {};
           for (var i = 0; error2 === null && i < cert.extensions.length; ++i) {
             var ext = cert.extensions[i];
-            if (ext.critical && (!(ext.name in se) || ext.name === "nameConstraints" && ext.id !== "2.5.29.30")) {
+            if (ext.id in seen) {
+              error2 = {
+                message: "Certificate has a duplicate extension.",
+                error: pki2.certificateError.bad_certificate
+              };
+            } else if (ext.critical && (!(ext.name in se) || ext.name === "nameConstraints" && ext.id !== "2.5.29.30" || ext.name === "basicConstraints" && ext.id !== "2.5.29.19")) {
               error2 = {
                 message: "Certificate has an unsupported critical extension.",
                 error: pki2.certificateError.unsupported_certificate
               };
             }
+            seen[ext.id] = true;
           }
         }
         if (error2 === null && (!first || chain.length === 0 && (!parent || selfSigned))) {
@@ -90254,6 +90394,12 @@ var require_pkcs12 = __commonJS({
         var macIterations = "macIterations" in capture ? parseInt(forge.util.bytesToHex(capture.macIterations), 16) : 1;
         if (!(macIterations >= 1)) {
           throw new Error("PKCS#12 MAC iteration count must be >= 1.");
+        }
+        if (macIterations > 9007199254740991) {
+          throw new Error("PKCS#12 MAC iteration count is too large.");
+        }
+        if (macIterations > pki2.pbe.maxIterations) {
+          throw new Error("PKCS#12 MAC iteration count is greater than the maximum of " + pki2.pbe.maxIterations + " (pbe.maxIterations).");
         }
         var macKey = p12.generateKey(
           password,
@@ -91243,7 +91389,7 @@ var require_tls = __commonJS({
       }
       var sessionId = msg.session_id.bytes();
       var session = null;
-      if (c.sessionCache) {
+      if (c.sessionCache && sessionId.length > 0) {
         session = c.sessionCache.getSession(sessionId);
         if (session === null) {
           sessionId = "";
@@ -91560,9 +91706,23 @@ var require_tls = __commonJS({
         });
         tls.queue(c, record);
       }
+      var clientKeyExchange;
+      try {
+        clientKeyExchange = tls.createClientKeyExchange(c);
+      } catch (ex) {
+        return c.error(c, {
+          message: "Could not encrypt the premaster secret with the server certificate's public key.",
+          cause: ex,
+          send: true,
+          alert: {
+            level: tls.Alert.Level.fatal,
+            description: tls.Alert.Description.bad_certificate
+          }
+        });
+      }
       record = tls.createRecord(c, {
         type: tls.ContentType.handshake,
-        data: tls.createClientKeyExchange(c)
+        data: clientKeyExchange
       });
       tls.queue(c, record);
       c.expect = SER;
@@ -92858,7 +93018,7 @@ var require_tls = __commonJS({
         return tls.flush(c);
       };
       c.close = function(clearFail) {
-        if (!c.fail && c.sessionCache && c.session) {
+        if (!c.fail && c.sessionCache && c.session && !c.handshaking && c.handshakes > 0) {
           var session = {
             id: c.session.id,
             version: c.session.version,
@@ -93006,6 +93166,9 @@ var require_aesCipherSuites = __commonJS({
       if (record.version.minor === tls.Versions.TLS_1_0.minor) {
         iv = s.cipherState.init ? null : s.cipherState.iv;
       } else {
+        if (record.fragment.length() < 16) {
+          return false;
+        }
         iv = record.fragment.getBytes(16);
       }
       s.cipherState.init = true;
