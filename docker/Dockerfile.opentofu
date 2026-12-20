@@ -1,1 +1,1 @@
-FROM ghcr.io/dependabot/dependabot-updater-opentofu:v2.0.20261210043050@sha256:183e256fa820e33c52f36101970e0568e61ccfd59f769aed8594eaa19b9942fc
+FROM ghcr.io/dependabot/dependabot-updater-opentofu:v2.0.20261219005407@sha256:3381e5d4ed26620e519c86b13e0fee8e4d292470535c984afe9ff54d2016fa30

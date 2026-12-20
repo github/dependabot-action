@@ -1,1 +1,1 @@
-FROM ghcr.io/dependabot/dependabot-updater-rust-toolchain:v2.0.20261210043050@sha256:13b5a82818351fe70fbdbc37ac6d9817e155c416876ee35b5281d197472f1705
+FROM ghcr.io/dependabot/dependabot-updater-rust-toolchain:v2.0.20261219005407@sha256:e8fa72751d1932ed448864fe16b72923057a77f4bd0c2f8634a533e8c97bcbe4
