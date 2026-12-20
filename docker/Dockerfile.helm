@@ -1,1 +1,1 @@
-FROM ghcr.io/dependabot/dependabot-updater-helm:v2.0.20261210043050@sha256:c574fd4f90c0af4f053163701b09c7bae1ec62d8c77353368fa684e9112f88b2
+FROM ghcr.io/dependabot/dependabot-updater-helm:v2.0.20261219005407@sha256:44ab047e3ec499c54f93d3616259181e353e41cf4a098ccda579486020f21b6f
