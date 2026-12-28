@@ -78466,6 +78466,9 @@ var require_util13 = __commonJS({
         enc2 = _base64Idx[input.charCodeAt(i++) - 43];
         enc3 = _base64Idx[input.charCodeAt(i++) - 43];
         enc4 = _base64Idx[input.charCodeAt(i++) - 43];
+        if (enc1 === 64 || enc2 === 64 || enc3 === 64 && enc4 !== 64 && enc4 !== void 0) {
+          throw new Error('Invalid base64 data; misplaced "=".');
+        }
         output += String.fromCharCode(enc1 << 2 | enc2 >> 4);
         if (enc3 !== 64) {
           output += String.fromCharCode((enc2 & 15) << 4 | enc3 >> 2);
@@ -79514,16 +79517,17 @@ var require_cipherModes = __commonJS({
       this._R = 3774873600;
     };
     modes.gcm.prototype.start = function(options) {
-      if (!("iv" in options)) {
+      var iv = toGcmBuffer(options.iv);
+      if (iv === null || iv.length() === 0) {
         throw new Error("Invalid IV parameter.");
       }
-      var iv = forge.util.createBuffer(options.iv);
       this._cipherLength = 0;
-      var additionalData;
-      if ("additionalData" in options) {
-        additionalData = forge.util.createBuffer(options.additionalData);
-      } else {
-        additionalData = forge.util.createBuffer();
+      var additionalData = forge.util.createBuffer();
+      if (options.additionalData !== void 0 && options.additionalData !== null) {
+        additionalData = toGcmBuffer(options.additionalData);
+        if (additionalData === null) {
+          throw new Error("Invalid additional data parameter.");
+        }
       }
       if (options.tagLength !== void 0 && options.tagLength !== null) {
         this._tagLength = Number(options.tagLength);
@@ -79790,6 +79794,12 @@ var require_cipherModes = __commonJS({
         iv = ints;
       }
       return iv;
+    }
+    function toGcmBuffer(value) {
+      if (typeof value === "string" || forge.util.isArrayBuffer(value) || forge.util.isArrayBufferView(value) && value.BYTES_PER_ELEMENT === 1 || typeof value === "object" && value !== null && typeof value.data === "string" && typeof value.read === "number") {
+        return forge.util.createBuffer(value);
+      }
+      return null;
     }
     function inc32(block) {
       block[block.length - 1] = block[block.length - 1] + 1 & 4294967295;
@@ -80404,6 +80414,7 @@ var require_asn1 = __commonJS({
       if (typeof bytes === "string") {
         bytes = forge.util.createBuffer(bytes);
       }
+      var input = bytes.bytes();
       var byteCount = bytes.length();
       var value = _fromDer(bytes, bytes.length(), 0, options);
       if (options.parseAllBytes && bytes.length() !== 0) {
@@ -80412,13 +80423,20 @@ var require_asn1 = __commonJS({
         error2.remaining = bytes.length();
         throw error2;
       }
+      _checkBinaryString(input.slice(0, byteCount - bytes.length()));
       return value;
     };
+    function _checkBinaryString(str) {
+      if (/[\u0100-\uffff]/.test(str)) {
+        throw new Error("ASN.1 data contains a character above 0xFF.");
+      }
+    }
     function _fromDer(bytes, remaining, depth, options) {
       if (depth >= options.maxDepth) {
         throw new Error("ASN.1 parsing error: Max depth exceeded.");
       }
       var start;
+      var objectStart = bytes.read;
       _checkBufferLength(bytes, remaining, 2);
       var b1 = bytes.getByte();
       remaining--;
@@ -80488,7 +80506,7 @@ var require_asn1 = __commonJS({
               decodeBitStrings: false,
               maxDepth: options.maxDepth
             };
-            var composed = _fromDer(bytes, remaining, depth + 1, subOptions);
+            var composed = _fromDer(bytes, length - 1, depth + 1, subOptions);
             var used = start - bytes.length();
             remaining -= used;
             if (type == asn1.Type.BITSTRING) {
@@ -80528,7 +80546,16 @@ var require_asn1 = __commonJS({
       var asn1Options = bitStringContents === void 0 ? null : {
         bitStringContents
       };
-      return asn1.create(tagClass, type, constructed, value, asn1Options);
+      var obj = asn1.create(tagClass, type, constructed, value, asn1Options);
+      if (constructed && tagClass === asn1.Class.UNIVERSAL && type === asn1.Type.SEQUENCE) {
+        var objectEnd = bytes.read;
+        bytes.read = objectStart;
+        Object.defineProperty(obj, "receivedBytes", {
+          value: bytes.bytes(objectEnd - objectStart)
+        });
+        bytes.read = objectEnd;
+      }
+      return obj;
     }
     asn1.toDer = function(obj) {
       var bytes = forge.util.createBuffer();
@@ -80560,6 +80587,7 @@ var require_asn1 = __commonJS({
             value.putInt16(obj.value.charCodeAt(i));
           }
         } else {
+          _checkBinaryString(obj.value);
           if (obj.type === asn1.Type.INTEGER && obj.value.length > 1 && // leading 0x00 for positive integer
           (obj.value.charCodeAt(0) === 0 && (obj.value.charCodeAt(1) & 128) === 0 || // leading 0xFF for negative integer
           obj.value.charCodeAt(0) === 255 && (obj.value.charCodeAt(1) & 128) === 128)) {
@@ -80588,6 +80616,11 @@ var require_asn1 = __commonJS({
       return bytes;
     };
     asn1.oidToDer = function(oid) {
+      if (!/^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))+$/.test(oid)) {
+        throw new Error(
+          "Invalid OID; expected two or more decimal arcs separated by dots."
+        );
+      }
       var values = oid.split(".");
       var bytes = forge.util.createBuffer();
       var first = parseInt(values[0], 10);
@@ -80647,6 +80680,26 @@ var require_asn1 = __commonJS({
       }
       return oid;
     };
+    function _isTimeInRange(year, month, day, hours, minutes, seconds) {
+      if (!(year >= 0 && month >= 0 && month <= 11 && day >= 1 && hours >= 0 && hours <= 23 && minutes >= 0 && minutes <= 59 && seconds >= 0 && seconds <= 60)) {
+        return false;
+      }
+      var last = /* @__PURE__ */ new Date(0);
+      last.setUTCFullYear(year, month + 1, 0);
+      return day <= last.getUTCDate();
+    }
+    function _getTimeOffset(str) {
+      var m = /([+-])(\d\d)'?(\d\d)'?$/.exec(str);
+      if (!m) {
+        return null;
+      }
+      var hours = parseInt(m[2], 10);
+      var minutes = parseInt(m[3], 10);
+      if (hours > 23 || minutes > 59) {
+        return NaN;
+      }
+      return (hours * 60 + minutes) * (m[1] === "+" ? 6e4 : -6e4);
+    }
     asn1.utcTimeToDate = function(utc) {
       var date = /* @__PURE__ */ new Date();
       var year = parseInt(utc.substr(0, 2), 10);
@@ -80664,20 +80717,16 @@ var require_asn1 = __commonJS({
           end += 2;
         }
       }
+      if (!_isTimeInRange(year, MM, DD, hh, mm, ss)) {
+        return /* @__PURE__ */ new Date(NaN);
+      }
       date.setUTCFullYear(year, MM, DD);
       date.setUTCHours(hh, mm, ss, 0);
       if (end) {
         c = utc.charAt(end);
         if (c === "+" || c === "-") {
-          var hhoffset = parseInt(utc.substr(end + 1, 2), 10);
-          var mmoffset = parseInt(utc.substr(end + 4, 2), 10);
-          var offset = hhoffset * 60 + mmoffset;
-          offset *= 6e4;
-          if (c === "+") {
-            date.setTime(+date - offset);
-          } else {
-            date.setTime(+date + offset);
-          }
+          var offset = _getTimeOffset(utc.substr(end));
+          date.setTime(offset === null ? NaN : +date - offset);
         }
       }
       return date;
@@ -80696,19 +80745,17 @@ var require_asn1 = __commonJS({
       if (gentime.charAt(gentime.length - 1) === "Z") {
         isUTC = true;
       }
-      var end = gentime.length - 5, c = gentime.charAt(end);
-      if (c === "+" || c === "-") {
-        var hhoffset = parseInt(gentime.substr(end + 1, 2), 10);
-        var mmoffset = parseInt(gentime.substr(end + 4, 2), 10);
-        offset = hhoffset * 60 + mmoffset;
-        offset *= 6e4;
-        if (c === "+") {
-          offset *= -1;
-        }
+      var gmtOffset = _getTimeOffset(gentime);
+      if (gmtOffset !== null) {
+        offset = -gmtOffset;
         isUTC = true;
       }
+      if (!_isTimeInRange(YYYY, MM, DD, hh, mm, ss)) {
+        return /* @__PURE__ */ new Date(NaN);
+      }
       if (gentime.charAt(14) === ".") {
-        fff = parseFloat(gentime.substr(14), 10) * 1e3;
+        var fraction = /^\.\d+/.exec(gentime.substr(14));
+        fff = fraction ? parseFloat(fraction[0]) * 1e3 : NaN;
       }
       if (isUTC) {
         date.setUTCFullYear(YYYY, MM, DD);
@@ -81637,14 +81684,16 @@ var require_pem = __commonJS({
         while (start > 0 && rBody.test(str.charAt(start - 1))) {
           --start;
         }
-        var blank = firstBlankLine(start, end);
-        if (endLabel !== null && blank !== -1) {
+        if (endLabel !== null) {
           var key = "$" + endLabel;
-          (ends[key] = ends[key] || []).push({ end, blank });
+          (ends[key] = ends[key] || []).push(
+            { end, blank: firstBlankLine(start, end) }
+          );
         }
       }
       var pos = 0;
       var headerEnd = -1;
+      var lastEnd = str.lastIndexOf("-----END ");
       return {
         next: function() {
           var begin;
@@ -81655,6 +81704,12 @@ var require_pem = __commonJS({
               continue;
             }
             var q = begin + 16 + label.length;
+            if ((begin === 0 || str.charAt(begin - 1) === "\n") && begin < lastEnd) {
+              var nextBegin = str.indexOf("\n-----BEGIN ", q);
+              if (nextBegin !== -1 && nextBegin < str.indexOf("-----END ", q)) {
+                throw new Error("Invalid PEM formatted message.");
+              }
+            }
             var bodyEnd = indexOfRegex(rNotBody, q);
             var bodyEndOk = str.substr(bodyEnd, 9) === "-----END " && labelAt(bodyEnd + 9) === label;
             if (q > headerEnd) {
@@ -81687,14 +81742,14 @@ var require_pem = __commonJS({
             starts.push(q);
             for (var i = 0; i < starts.length; ++i) {
               var t = starts[i];
-              var blank2 = bodyEndOk ? firstBlankLine(t + 1, bodyEnd) : -1;
+              var blank = bodyEndOk ? firstBlankLine(t + 1, bodyEnd) : -1;
               var end2 = bodyEnd;
-              if (blank2 === -1 && later) {
-                blank2 = later.blank;
+              if (!bodyEndOk && later) {
+                blank = later.blank;
                 end2 = later.end;
               }
-              if (blank2 !== -1 && blank2 <= headerEnd) {
-                var v = blankLineEnd(blank2);
+              if (blank !== -1 && blank <= headerEnd) {
+                var v = blankLineEnd(blank);
                 pos = end2 + 14 + label.length;
                 return [
                   str.substring(begin, pos),
@@ -81712,6 +81767,9 @@ var require_pem = __commonJS({
                   str.substring(t, bodyEnd)
                 ];
               }
+            }
+            if (list && list[list.length - 1].end > begin && (begin === 0 || str.charAt(begin - 1) === "\n")) {
+              throw new Error("Invalid PEM formatted message.");
             }
           }
           return null;
@@ -83083,11 +83141,19 @@ var require_rc2 = __commonJS({
                 rval = pad(8, _output, !encrypt);
               } else {
                 var len = _output.length();
-                var count = _output.at(len - 1);
-                if (count > len) {
-                  rval = false;
-                } else {
-                  _output.truncate(count);
+                if (len > 0) {
+                  var count = _output.at(len - 1);
+                  if (count === 0 || count > 8 || count > len) {
+                    rval = false;
+                  }
+                  for (var i2 = 2; rval && i2 <= count; ++i2) {
+                    if (_output.at(len - i2) !== count) {
+                      rval = false;
+                    }
+                  }
+                  if (rval) {
+                    _output.truncate(count);
+                  }
                 }
               }
             }
@@ -85116,6 +85182,18 @@ var require_rsa = __commonJS({
     };
     var _modPow = function(x, key, pub) {
       if (pub) {
+        if (key.e.compareTo(BigInteger.ONE) <= 0 || !key.e.testBit(0)) {
+          throw new Error("Invalid RSA public key; the public exponent must be an odd number of at least 3.");
+        }
+        var nBits = key.n.bitLength();
+        if (nBits > 16384) {
+          throw new Error(
+            "Invalid RSA public key; the modulus is larger than 16384 bits."
+          );
+        }
+        if (key.e.compareTo(key.n) >= 0 || nBits > 3072 && key.e.bitLength() > 64) {
+          throw new Error("Invalid RSA public key; the public exponent is too large for the modulus.");
+        }
         return x.modPow(key.e, key.n);
       }
       if (!key.p || !key.q) {
@@ -85140,9 +85218,6 @@ var require_rsa = __commonJS({
       x = x.multiply(r.modPow(key.e, key.n)).mod(key.n);
       var xp = x.mod(key.p).modPow(key.dP, key.p);
       var xq = x.mod(key.q).modPow(key.dQ, key.q);
-      while (xp.compareTo(xq) < 0) {
-        xp = xp.add(key.p);
-      }
       var y = xp.subtract(xq).multiply(key.qInv).mod(key.p).multiply(key.q).add(xq);
       y = y.multiply(r.modInverse(key.n)).mod(key.n);
       return y;
@@ -85201,6 +85276,13 @@ var require_rsa = __commonJS({
         bits = parseInt(bits, 10);
       }
       bits = bits || 2048;
+      if (typeof bits !== "number" || !isFinite(bits) || bits < 256 || Math.floor(bits) !== bits) {
+        throw new Error("Invalid RSA modulus size; it must be an integer of at least 256 bits.");
+      }
+      e = e || 65537;
+      if (typeof e !== "number" || e < 3 || e > 4294967295 || e % 2 !== 1) {
+        throw new Error("Invalid RSA public exponent; it must be an odd integer from 3 to 2^32 - 1.");
+      }
       options = options || {};
       var prng = options.prng || forge.random;
       var rng = {
@@ -85220,7 +85302,7 @@ var require_rsa = __commonJS({
           state: 0,
           bits,
           rng,
-          eInt: e || 65537,
+          eInt: e,
           e: new BigInteger(null),
           p: null,
           q: null,
@@ -85230,7 +85312,7 @@ var require_rsa = __commonJS({
           num: null,
           keys: null
         };
-        rval.e.fromInt(rval.eInt);
+        rval.e.fromString(e.toString(16), 16);
       } else {
         throw new Error("Invalid key generation algorithm: " + algorithm);
       }
@@ -86084,6 +86166,20 @@ var require_pbe = __commonJS({
     var pki2 = forge.pki = forge.pki || {};
     module2.exports = pki2.pbe = forge.pbe = forge.pbe || {};
     var oids = pki2.oids;
+    pki2.pbe.maxIterations = 1e6;
+    function _readIterations(bytes, name, total) {
+      var count = asn1.derToInteger(bytes);
+      if (count > pki2.pbe.maxIterations) {
+        throw new Error(name + " iteration count is greater than the maximum of " + pki2.pbe.maxIterations + " (pbe.maxIterations).");
+      }
+      if (total) {
+        total.iterations += Math.max(count, 1);
+        if (total.iterations > 10 * pki2.pbe.maxIterations) {
+          throw new Error("PKCS#12 iteration counts add up to more than the maximum of " + 10 * pki2.pbe.maxIterations + " (10 * pbe.maxIterations).");
+        }
+      }
+      return count;
+    }
     var encryptedPrivateKeyValidator = {
       name: "EncryptedPrivateKeyInfo",
       tagClass: asn1.Class.UNIVERSAL,
@@ -86360,7 +86456,7 @@ var require_pbe = __commonJS({
       ]);
       return rval;
     };
-    pki2.decryptPrivateKeyInfo = function(obj, password) {
+    pki2.decryptPrivateKeyInfo = function(obj, password, total) {
       var rval = null;
       var capture = {};
       var errors = [];
@@ -86370,7 +86466,12 @@ var require_pbe = __commonJS({
         throw error2;
       }
       var oid = asn1.derToOid(capture.encryptionOid);
-      var cipher = pki2.pbe.getCipher(oid, capture.encryptionParams, password);
+      var cipher = pki2.pbe.getCipher(
+        oid,
+        capture.encryptionParams,
+        password,
+        total
+      );
       var encrypted = forge.util.createBuffer(capture.encryptedData);
       cipher.update(encrypted);
       if (cipher.finish()) {
@@ -86610,13 +86711,13 @@ var require_pbe = __commonJS({
       result.truncate(result.length() - n);
       return result;
     };
-    pki2.pbe.getCipher = function(oid, params, password) {
+    pki2.pbe.getCipher = function(oid, params, password, total) {
       switch (oid) {
         case pki2.oids["pkcs5PBES2"]:
-          return pki2.pbe.getCipherForPBES2(oid, params, password);
+          return pki2.pbe.getCipherForPBES2(oid, params, password, total);
         case pki2.oids["pbeWithSHAAnd3-KeyTripleDES-CBC"]:
         case pki2.oids["pbewithSHAAnd40BitRC2-CBC"]:
-          return pki2.pbe.getCipherForPKCS12PBE(oid, params, password);
+          return pki2.pbe.getCipherForPKCS12PBE(oid, params, password, total);
         default:
           var error2 = new Error("Cannot read encrypted PBE data block. Unsupported OID.");
           error2.oid = oid;
@@ -86628,7 +86729,7 @@ var require_pbe = __commonJS({
           throw error2;
       }
     };
-    pki2.pbe.getCipherForPBES2 = function(oid, params, password) {
+    pki2.pbe.getCipherForPBES2 = function(oid, params, password, total) {
       var capture = {};
       var errors = [];
       if (!asn1.validate(params, PBES2AlgorithmsValidator, capture, errors)) {
@@ -86657,8 +86758,10 @@ var require_pbe = __commonJS({
         throw error2;
       }
       var salt = capture.kdfSalt;
-      var count = forge.util.createBuffer(capture.kdfIterationCount);
-      count = count.getInt(count.length() << 3);
+      var count = _readIterations(capture.kdfIterationCount, "PBES2", total);
+      if (count < 1) {
+        throw new Error("PBES2 iteration count must be >= 1.");
+      }
       var dkLen;
       var cipherFn;
       switch (pki2.oids[oid]) {
@@ -86690,7 +86793,7 @@ var require_pbe = __commonJS({
       cipher.start(iv);
       return cipher;
     };
-    pki2.pbe.getCipherForPKCS12PBE = function(oid, params, password) {
+    pki2.pbe.getCipherForPKCS12PBE = function(oid, params, password, total) {
       var capture = {};
       var errors = [];
       if (!asn1.validate(params, pkcs12PbeParamsValidator, capture, errors)) {
@@ -86699,8 +86802,7 @@ var require_pbe = __commonJS({
         throw error2;
       }
       var salt = forge.util.createBuffer(capture.salt);
-      var count = forge.util.createBuffer(capture.iterations);
-      count = count.getInt(count.length() << 3);
+      var count = _readIterations(capture.iterations, "PKCS#12 PBE", total);
       var dkLen, dIvLen, cipherFn;
       switch (oid) {
         case pki2.oids["pbeWithSHAAnd3-KeyTripleDES-CBC"]:
@@ -87291,7 +87393,7 @@ var require_pss = __commonJS({
         if (db.charCodeAt(checkLen) !== 1) {
           throw new Error("Inconsistent PSS signature, 0x01 marker not found");
         }
-        var salt = db.substr(-sLen);
+        var salt = db.substr(db.length - sLen);
         var m_ = new forge.util.ByteBuffer();
         m_.fillWithByte(0, 8);
         m_.putBytes(mHash);
@@ -87338,6 +87440,30 @@ var require_x509 = __commonJS({
     _shortNames["organizationalUnitName"] = "OU";
     _shortNames["E"] = oids["emailAddress"];
     _shortNames["emailAddress"] = "E";
+    var _deprecatedExtensions = {
+      "2.5.29.1": true,
+      // authorityKeyIdentifier
+      "2.5.29.3": true,
+      // certificatePolicies
+      "2.5.29.7": true,
+      // subjectAltName
+      "2.5.29.8": true,
+      // issuerAltName
+      "2.5.29.10": true,
+      // basicConstraints
+      "2.5.29.11": true,
+      // nameConstraints
+      "2.5.29.12": true,
+      // policyConstraints
+      "2.5.29.13": true,
+      // basicConstraints
+      "2.5.29.25": true,
+      // cRLDistributionPoints
+      "2.5.29.26": true,
+      // issuingDistributionPoint
+      "2.5.29.34": true
+      // policyConstraints
+    };
     var publicKeyValidator = forge.pki.rsa.publicKeyValidator;
     var x509CertificateValidator = {
       name: "Certificate",
@@ -87377,6 +87503,7 @@ var require_x509 = __commonJS({
             tagClass: asn1.Class.UNIVERSAL,
             type: asn1.Type.SEQUENCE,
             constructed: true,
+            captureAsn1: "certinfoSignatureAlgorithm",
             value: [{
               name: "Certificate.TBSCertificate.signature.algorithm",
               tagClass: asn1.Class.UNIVERSAL,
@@ -87533,7 +87660,7 @@ var require_x509 = __commonJS({
         value: [{
           name: "rsapss.hashAlgorithm.AlgorithmIdentifier",
           tagClass: asn1.Class.UNIVERSAL,
-          type: asn1.Class.SEQUENCE,
+          type: asn1.Type.SEQUENCE,
           constructed: true,
           optional: true,
           value: [{
@@ -87553,7 +87680,7 @@ var require_x509 = __commonJS({
         value: [{
           name: "rsapss.maskGenAlgorithm.AlgorithmIdentifier",
           tagClass: asn1.Class.UNIVERSAL,
-          type: asn1.Class.SEQUENCE,
+          type: asn1.Type.SEQUENCE,
           constructed: true,
           optional: true,
           value: [{
@@ -87585,7 +87712,7 @@ var require_x509 = __commonJS({
         value: [{
           name: "rsapss.saltLength.saltLength",
           tagClass: asn1.Class.UNIVERSAL,
-          type: asn1.Class.INTEGER,
+          type: asn1.Type.INTEGER,
           constructed: false,
           capture: "saltLength"
         }]
@@ -87597,7 +87724,7 @@ var require_x509 = __commonJS({
         value: [{
           name: "rsapss.trailer.trailer",
           tagClass: asn1.Class.UNIVERSAL,
-          type: asn1.Class.INTEGER,
+          type: asn1.Type.INTEGER,
           constructed: false,
           capture: "trailer"
         }]
@@ -87694,9 +87821,12 @@ var require_x509 = __commonJS({
     };
     pki2.RDNAttributesAsArray = function(rdn, md2) {
       var rval = [];
+      var sizes = [];
+      Object.defineProperty(rval, "_rdnSizes", { value: sizes });
       var set, attr, obj;
       for (var si = 0; si < rdn.value.length; ++si) {
         set = rdn.value[si];
+        sizes.push(set.value.length);
         for (var i = 0; i < set.value.length; ++i) {
           obj = {};
           attr = set.value[i];
@@ -87801,7 +87931,10 @@ var require_x509 = __commonJS({
         params.mgf.hash.algorithmOid = asn1.derToOid(capture.maskGenHashOid);
       }
       if (capture.saltLength !== void 0) {
-        params.saltLength = capture.saltLength.charCodeAt(0);
+        params.saltLength = asn1.derToInteger(capture.saltLength);
+        if (params.saltLength < 0) {
+          throw new Error("Invalid RSASSA-PSS saltLength: " + params.saltLength);
+        }
       }
       return params;
     };
@@ -87828,6 +87961,19 @@ var require_x509 = __commonJS({
           error2.signatureOid = options.signatureOid;
           throw error2;
       }
+    };
+    var _getSignedBytes = function(obj) {
+      var der = asn1.toDer(obj).getBytes();
+      var received = obj.receivedBytes;
+      if (received === void 0 || received === der) {
+        return der;
+      }
+      var original = asn1.fromDer(received, {
+        strict: false,
+        decodeBitStrings: false,
+        maxDepth: Infinity
+      });
+      return asn1.toDer(original).getBytes() === der ? received : der;
     };
     var _verifySignature = function(options) {
       var cert = options.certificate;
@@ -87985,6 +88131,7 @@ var require_x509 = __commonJS({
       cert.signature = null;
       cert.siginfo = {};
       cert.siginfo.algorithmOid = null;
+      cert.siginfo.algorithmsDiffer = false;
       cert.validity = {};
       cert.validity.notBefore = /* @__PURE__ */ new Date();
       cert.validity.notAfter = /* @__PURE__ */ new Date();
@@ -88041,12 +88188,19 @@ var require_x509 = __commonJS({
         }
         var rval = null;
         var ext;
-        for (var i = 0; rval === null && i < cert.extensions.length; ++i) {
+        for (var i = 0; i < cert.extensions.length; ++i) {
           ext = cert.extensions[i];
-          if (options.id && ext.id === options.id) {
-            rval = ext;
-          } else if (options.name && ext.name === options.name) {
-            rval = ext;
+          if (options.id) {
+            if (ext.id === options.id && (!options.name || !ext.name || ext.name === options.name)) {
+              return ext;
+            }
+            continue;
+          }
+          if (options.name && ext.name === options.name) {
+            if (!(ext.id in _deprecatedExtensions)) {
+              return ext;
+            }
+            rval = rval || ext;
           }
         }
         return rval;
@@ -88060,6 +88214,7 @@ var require_x509 = __commonJS({
           throw error2;
         }
         cert.signatureOid = cert.siginfo.algorithmOid = algorithmOid;
+        cert.siginfo.algorithmsDiffer = false;
         cert.tbsCertificate = pki2.getTBSCertificate(cert);
         var bytes = asn1.toDer(cert.tbsCertificate);
         cert.md.update(bytes.getBytes());
@@ -88077,6 +88232,9 @@ var require_x509 = __commonJS({
           error2.actualIssuer = issuer.attributes;
           throw error2;
         }
+        if (child.siginfo && child.siginfo.algorithmsDiffer) {
+          return false;
+        }
         var md2 = child.md;
         if (md2 === null) {
           md2 = _createSignatureDigest({
@@ -88084,8 +88242,7 @@ var require_x509 = __commonJS({
             type: "certificate"
           });
           var tbsCertificate = child.tbsCertificate || pki2.getTBSCertificate(child);
-          var bytes = asn1.toDer(tbsCertificate);
-          md2.update(bytes.getBytes());
+          md2.update(_getSignedBytes(tbsCertificate));
         }
         if (md2 !== null) {
           rval = _verifySignature({
@@ -88163,6 +88320,7 @@ var require_x509 = __commonJS({
         capture.certinfoSignatureParams,
         false
       );
+      cert.siginfo.algorithmsDiffer = _getSignedBytes(capture.certinfoSignatureAlgorithm) !== _getSignedBytes(obj.value[1]);
       cert.signature = capture.certSignature;
       var validity = [];
       if (capture.certValidity1UTCTime !== void 0) {
@@ -88195,8 +88353,7 @@ var require_x509 = __commonJS({
           signatureOid: cert.signatureOid,
           type: "certificate"
         });
-        var bytes = asn1.toDer(cert.tbsCertificate);
-        cert.md.update(bytes.getBytes());
+        cert.md.update(_getSignedBytes(cert.tbsCertificate));
       }
       var imd = forge.md.sha1.create();
       var ibytes = asn1.toDer(capture.certIssuer);
@@ -88236,6 +88393,15 @@ var require_x509 = __commonJS({
       cert.publicKey = pki2.publicKeyFromAsn1(capture.subjectPublicKeyInfo);
       return cert;
     };
+    var _getBitStringFlags = function(obj) {
+      var bytes = obj.tagClass === asn1.Class.UNIVERSAL && obj.type === asn1.Type.BITSTRING && typeof obj.value === "string" ? obj.value : "";
+      var unused = bytes.charCodeAt(0);
+      if (bytes.length < 2 || unused > 7) {
+        return "";
+      }
+      var end = bytes.length - 1;
+      return bytes.slice(1, end) + String.fromCharCode(bytes.charCodeAt(end) & 255 << unused);
+    };
     pki2.certificateExtensionsFromAsn1 = function(exts) {
       var rval = [];
       for (var i = 0; i < exts.value.length; ++i) {
@@ -88246,26 +88412,44 @@ var require_x509 = __commonJS({
       }
       return rval;
     };
+    function _isUniversal(obj, type) {
+      return obj.tagClass === asn1.Class.UNIVERSAL && obj.type === type && forge.util.isArray(obj.value) === (type === asn1.Type.SEQUENCE);
+    }
+    function _readBasicConstraints(obj) {
+      var rval = { cA: false };
+      if (!_isUniversal(obj, asn1.Type.SEQUENCE)) {
+        return rval;
+      }
+      var values = obj.value.slice();
+      var cA = false;
+      if (values.length > 0 && _isUniversal(values[0], asn1.Type.BOOLEAN) && values[0].value.length === 1) {
+        cA = values.shift().value.charCodeAt(0) !== 0;
+      }
+      if (values.length > 0 && _isUniversal(values[0], asn1.Type.INTEGER) && values[0].value.length > 0) {
+        rval.pathLenConstraint = asn1.derToInteger(values.shift().value);
+      }
+      rval.cA = cA && values.length === 0;
+      return rval;
+    }
     pki2.certificateExtensionFromAsn1 = function(ext) {
       var e = {};
       e.id = asn1.derToOid(ext.value[0].value);
       e.critical = false;
-      if (ext.value[1].type === asn1.Type.BOOLEAN) {
-        e.critical = ext.value[1].value.charCodeAt(0) !== 0;
-        e.value = ext.value[2].value;
-      } else {
-        e.value = ext.value[1].value;
+      var extnValue = ext.value[1];
+      if (_isUniversal(ext.value[1], asn1.Type.BOOLEAN)) {
+        e.critical = ext.value[1].value !== "\0";
+        extnValue = ext.value[2];
       }
+      if (!extnValue || extnValue.tagClass !== asn1.Class.UNIVERSAL || extnValue.type !== asn1.Type.OCTETSTRING || extnValue.constructed) {
+        throw new Error("Extension value is not an OCTET STRING.");
+      }
+      e.value = extnValue.value;
       if (e.id in oids) {
         e.name = oids[e.id];
         if (e.name === "keyUsage") {
-          var ev = asn1.fromDer(e.value);
-          var b2 = 0;
-          var b3 = 0;
-          if (ev.value.length > 1) {
-            b2 = ev.value.charCodeAt(1);
-            b3 = ev.value.length > 2 ? ev.value.charCodeAt(2) : 0;
-          }
+          var flags = _getBitStringFlags(asn1.fromDer(e.value));
+          var b2 = flags.charCodeAt(0) || 0;
+          var b3 = flags.charCodeAt(1) || 0;
           e.digitalSignature = (b2 & 128) === 128;
           e.nonRepudiation = (b2 & 64) === 64;
           e.keyEncipherment = (b2 & 32) === 32;
@@ -88276,24 +88460,17 @@ var require_x509 = __commonJS({
           e.encipherOnly = (b2 & 1) === 1;
           e.decipherOnly = (b3 & 128) === 128;
         } else if (e.name === "basicConstraints") {
-          var ev = asn1.fromDer(e.value);
-          if (ev.value.length > 0 && ev.value[0].type === asn1.Type.BOOLEAN) {
-            e.cA = ev.value[0].value.charCodeAt(0) !== 0;
-          } else {
-            e.cA = false;
-          }
-          var value = null;
-          if (ev.value.length > 0 && ev.value[0].type === asn1.Type.INTEGER) {
-            value = ev.value[0].value;
-          } else if (ev.value.length > 1) {
-            value = ev.value[1].value;
-          }
-          if (value !== null) {
-            e.pathLenConstraint = asn1.derToInteger(value);
+          var bc = _readBasicConstraints(asn1.fromDer(e.value));
+          e.cA = bc.cA;
+          if ("pathLenConstraint" in bc) {
+            e.pathLenConstraint = bc.pathLenConstraint;
           }
         } else if (e.name === "extKeyUsage") {
           var ev = asn1.fromDer(e.value);
           for (var vi = 0; vi < ev.value.length; ++vi) {
+            if (!_isUniversal(ev.value[vi], asn1.Type.OID)) {
+              continue;
+            }
             var oid = asn1.derToOid(ev.value[vi].value);
             if (oid in oids) {
               e[oids[oid]] = true;
@@ -88302,11 +88479,8 @@ var require_x509 = __commonJS({
             }
           }
         } else if (e.name === "nsCertType") {
-          var ev = asn1.fromDer(e.value);
-          var b2 = 0;
-          if (ev.value.length > 1) {
-            b2 = ev.value.charCodeAt(1);
-          }
+          var flags = _getBitStringFlags(asn1.fromDer(e.value));
+          var b2 = flags.charCodeAt(0) || 0;
           e.client = (b2 & 128) === 128;
           e.server = (b2 & 64) === 64;
           e.email = (b2 & 32) === 32;
@@ -88321,6 +88495,9 @@ var require_x509 = __commonJS({
           var ev = asn1.fromDer(e.value);
           for (var n = 0; n < ev.value.length; ++n) {
             gn = ev.value[n];
+            if (gn.tagClass !== asn1.Class.CONTEXT_SPECIFIC) {
+              continue;
+            }
             var altName = {
               type: gn.type,
               value: gn.value
@@ -88447,8 +88624,7 @@ var require_x509 = __commonJS({
           signatureOid: csr.signatureOid,
           type: "certification request"
         });
-        var bytes = asn1.toDer(csr.certificationRequestInfo);
-        csr.md.update(bytes.getBytes());
+        csr.md.update(_getSignedBytes(csr.certificationRequestInfo));
       }
       var smd = forge.md.sha1.create();
       csr.subject.getField = function(sn) {
@@ -88535,8 +88711,7 @@ var require_x509 = __commonJS({
             type: "certification request"
           });
           var cri = csr.certificationRequestInfo || pki2.getCertificationRequestInfo(csr);
-          var bytes = asn1.toDer(cri);
-          md2.update(bytes.getBytes());
+          md2.update(_getSignedBytes(cri));
         }
         if (md2 !== null) {
           rval = _verifySignature({
@@ -88549,6 +88724,9 @@ var require_x509 = __commonJS({
       };
       return csr;
     };
+    function _hasWideCharacter(value) {
+      return typeof value === "string" && /[\u0100-\uffff]/.test(value);
+    }
     function _dnToAsn1(obj) {
       var rval = asn1.create(
         asn1.Class.UNIVERSAL,
@@ -88567,6 +88745,10 @@ var require_x509 = __commonJS({
           if (valueTagClass === asn1.Type.UTF8) {
             value = forge.util.encodeUtf8(value);
           }
+        }
+        if (valueTagClass !== asn1.Type.BMPSTRING && _hasWideCharacter(value)) {
+          valueTagClass = asn1.Type.UTF8;
+          value = forge.util.encodeUtf8(value);
         }
         set = asn1.create(asn1.Class.UNIVERSAL, asn1.Type.SET, true, [
           asn1.create(asn1.Class.UNIVERSAL, asn1.Type.SEQUENCE, true, [
@@ -88813,10 +88995,12 @@ var require_x509 = __commonJS({
             }
           } else if (altName.type === 8) {
             if (altName.oid) {
-              value = asn1.oidToDer(asn1.oidToDer(altName.oid));
+              value = asn1.oidToDer(altName.oid).getBytes();
             } else {
-              value = asn1.oidToDer(value);
+              value = asn1.oidToDer(value).getBytes();
             }
+          } else if (_hasWideCharacter(value)) {
+            value = forge.util.encodeUtf8(value);
           }
           e.value.value.push(asn1.create(
             asn1.Class.CONTEXT_SPECIFIC,
@@ -88899,10 +89083,12 @@ var require_x509 = __commonJS({
             }
           } else if (altName.type === 8) {
             if (altName.oid) {
-              value = asn1.oidToDer(asn1.oidToDer(altName.oid));
+              value = asn1.oidToDer(altName.oid).getBytes();
             } else {
-              value = asn1.oidToDer(value);
+              value = asn1.oidToDer(value).getBytes();
             }
+          } else if (_hasWideCharacter(value)) {
+            value = forge.util.encodeUtf8(value);
           }
           fullNameGeneralNames.value.push(asn1.create(
             asn1.Class.CONTEXT_SPECIFIC,
@@ -89358,7 +89544,16 @@ var require_x509 = __commonJS({
       7: "iPAddress",
       8: "registeredID"
     };
+    var _smtpUtf8MailboxOid = "1.3.6.1.5.5.7.8.9";
     var _maxNameConstraintChecks = 1 << 20;
+    var _maxChainVerifyWork = Math.pow(2, 35);
+    function _getVerifyWork(key) {
+      if (!key || !key.n || !key.e) {
+        return 0;
+      }
+      var bits = key.n.bitLength();
+      return Math.min(bits * bits * key.e.bitLength(), _maxChainVerifyWork);
+    }
     function _getNameConstraints(cert) {
       var rval = [];
       for (var i = 0; i < cert.extensions.length; ++i) {
@@ -89377,10 +89572,20 @@ var require_x509 = __commonJS({
           rval.push({ invalid: true });
           continue;
         }
-        rval.push({
+        var prepared = {
           permitted: _prepareSubtrees(nc.permittedSubtrees),
-          excluded: _prepareSubtrees(nc.excludedSubtrees)
-        });
+          excluded: _prepareSubtrees(nc.excludedSubtrees),
+          // number of attributes in directoryName subtrees
+          attributes: 0
+        };
+        var all = prepared.permitted.concat(prepared.excluded);
+        for (var n = 0; n < all.length; ++n) {
+          var rdns = all[n].rdns || [];
+          for (var r = 0; r < rdns.length; ++r) {
+            prepared.attributes += rdns[r].size;
+          }
+        }
+        rval.push(prepared);
       }
       return rval;
     }
@@ -89397,11 +89602,15 @@ var require_x509 = __commonJS({
               st.host = subtree.value.substr(at + 1).toLowerCase();
               break;
             case 2:
+              st.host = subtree.value.toLowerCase();
+              st.parent = _parentDomain(st.host);
+              break;
             case 6:
               st.host = subtree.value.toLowerCase();
               break;
             case 4:
-              st.attributes = _canonicalAttributes(subtree.attributes);
+              st.rdns = _canonicalRdns(subtree.attributes);
+              st.supported = st.rdns !== null;
               break;
             case 7:
               st.value = subtree.value;
@@ -89428,34 +89637,114 @@ var require_x509 = __commonJS({
       }
       return false;
     }
-    function _canonicalAttributes(attrs) {
-      var rval = [];
-      for (var i = 0; i < attrs.length; ++i) {
-        var value = attrs[i].value;
-        if (typeof value === "string") {
-          value = value.replace(/[ \t\n\v\f\r]+/g, " ");
-          if (value.charAt(0) === " ") {
-            value = value.substr(1);
-          }
-          if (value.charAt(value.length - 1) === " ") {
-            value = value.substr(0, value.length - 1);
-          }
-          value = value.replace(/[A-Z]+/g, function(s) {
-            return s.toLowerCase();
-          });
+    function _decodeAttributeValue(value, type) {
+      if (type === asn1.Type.UTF8) {
+        try {
+          return forge.util.decodeUtf8(value);
+        } catch (ex) {
+          return null;
         }
-        rval.push({ type: attrs[i].type, value });
+      }
+      if (type === asn1.Type.BMPSTRING) {
+        return /[\ud800-\udfff]/.test(value) ? null : value;
+      }
+      if (type === 28) {
+        if (value.length % 4 !== 0) {
+          return null;
+        }
+        var rval = "";
+        for (var i = 0; i < value.length; i += 4) {
+          if (value.charCodeAt(i) !== 0 || value.charCodeAt(i + 1) > 16) {
+            return null;
+          }
+          var c = value.charCodeAt(i + 1) << 16 | value.charCodeAt(i + 2) << 8 | value.charCodeAt(i + 3);
+          if (c >= 55296 && c <= 57343) {
+            return null;
+          }
+          if (c > 65535) {
+            c -= 65536;
+            rval += String.fromCharCode(55296 + (c >> 10), 56320 + (c & 1023));
+          } else {
+            rval += String.fromCharCode(c);
+          }
+        }
+        return rval;
+      }
+      return value;
+    }
+    function _canonicalRdns(attrs) {
+      var sizes = attrs._rdnSizes || [];
+      var total = 0;
+      var empty = false;
+      var i;
+      for (i = 0; i < sizes.length; ++i) {
+        total += sizes[i];
+        empty = empty || sizes[i] === 0;
+      }
+      if (total !== attrs.length) {
+        sizes = null;
+      } else if (empty) {
+        return null;
+      }
+      var rval = [];
+      var rdn = null;
+      var left = 0;
+      for (i = 0; i < attrs.length; ++i) {
+        var value = attrs[i].value;
+        if (typeof value !== "string") {
+          return null;
+        }
+        value = _decodeAttributeValue(value, attrs[i].valueTagClass);
+        if (value === null) {
+          return null;
+        }
+        value = value.replace(/[ \t\n\v\f\r]+/g, " ");
+        if (value.charAt(0) === " ") {
+          value = value.substr(1);
+        }
+        if (value.charAt(value.length - 1) === " ") {
+          value = value.substr(0, value.length - 1);
+        }
+        value = value.replace(/[A-Z]+/g, function(s) {
+          return s.toLowerCase();
+        });
+        if (left === 0) {
+          left = sizes ? sizes[rval.length] : 1;
+          rdn = { attributes: {}, size: 0 };
+          rval.push(rdn);
+        }
+        --left;
+        var key = attrs[i].type + "=" + value;
+        if (rdn.attributes[key] !== true) {
+          rdn.attributes[key] = true;
+          ++rdn.size;
+        }
       }
       return rval;
+    }
+    function _rdnMatches(rdn, base, excluded) {
+      if (!excluded && rdn.size !== base.size) {
+        return false;
+      }
+      for (var key in base.attributes) {
+        if (rdn.attributes[key] !== true) {
+          return false;
+        }
+      }
+      return true;
     }
     function _isHostName(value) {
       if (typeof value !== "string") {
         return false;
       }
+      if (value.charAt(value.length - 1) === ".") {
+        value = value.substr(0, value.length - 1);
+      }
       var labels = false;
+      var dot = value.indexOf(".");
       for (var i = 0; i < value.length; ++i) {
         var c = value.charAt(i);
-        if (/[a-zA-Z0-9_]/.test(c)) {
+        if (/[a-zA-Z0-9_]/.test(c) || c === "*" && i < dot) {
           continue;
         }
         if (i > 0 && i < value.length - 1) {
@@ -89480,24 +89769,31 @@ var require_x509 = __commonJS({
         _addConstrainedName(rval, 4, attrs);
       }
       for (i = 0; i < attrs.length; ++i) {
-        if (attrs[i].type === oids.emailAddress) {
-          _addConstrainedName(rval, 1, attrs[i].value);
+        if (attrs[i].type === oids.emailAddress && typeof attrs[i].value === "string") {
+          _addConstrainedName(
+            rval,
+            1,
+            _decodeAttributeValue(attrs[i].value, attrs[i].valueTagClass)
+          );
         }
       }
       var hasDnsName = false;
       for (i = 0; i < cert.extensions.length; ++i) {
         var san = cert.extensions[i];
-        if (san.id !== "2.5.29.17") {
+        if (san.id !== "2.5.29.17" && san.id !== "2.5.29.7") {
           continue;
         }
         var altNames = san.altNames || [];
         for (var n = 0; n < altNames.length; ++n) {
           var altName = altNames[n];
           var value = altName.value;
-          if (altName.type === 2) {
+          if (altName.type === 2 && san.id === "2.5.29.17") {
             hasDnsName = true;
           }
           switch (altName.type) {
+            case 0:
+              _addSmtpUtf8Mailbox(rval, value);
+              break;
             case 4:
               value = null;
               if (forge.util.isArray(altName.value) && altName.value.length === 1 && altName.value[0].type === asn1.Type.SEQUENCE && forge.util.isArray(altName.value[0].value)) {
@@ -89515,8 +89811,15 @@ var require_x509 = __commonJS({
       }
       if (leaf && !hasDnsName) {
         for (i = 0; i < attrs.length; ++i) {
-          if (attrs[i].type === oids.commonName && _isHostName(attrs[i].value)) {
-            _addConstrainedName(rval, 2, attrs[i].value);
+          if (attrs[i].type !== oids.commonName || typeof attrs[i].value !== "string") {
+            continue;
+          }
+          var cn = _decodeAttributeValue(attrs[i].value, attrs[i].valueTagClass);
+          if (!_isHostName(cn)) {
+            cn = attrs[i].value;
+          }
+          if (_isHostName(cn)) {
+            _addConstrainedName(rval, 2, cn);
           }
         }
       }
@@ -89539,16 +89842,24 @@ var require_x509 = __commonJS({
           ok = typeof value === "string";
           if (ok) {
             name.host = value.toLowerCase();
+            var star = name.host.indexOf("*");
+            var dot = name.host.indexOf(".");
+            if (star !== -1 && (dot === -1 || star < dot)) {
+              name.wildcardParent = _parentDomain(name.host);
+            }
           }
           break;
         case 4:
-          ok = forge.util.isArray(value);
-          if (ok) {
-            name.attributes = _canonicalAttributes(value);
+          if (forge.util.isArray(value)) {
+            name.rdns = _canonicalRdns(value);
+            ok = name.rdns !== null;
           }
           break;
         case 6:
           var m = typeof value === "string" && /^[a-zA-Z][a-zA-Z0-9+.\-]*:\/\/([^\/?#]*)/.exec(value);
+          if (m && /[^\x21-\x7e]|\\/.test(m[1])) {
+            m = null;
+          }
           if (m) {
             var host = m[1].substr(m[1].lastIndexOf("@") + 1);
             if (host.charAt(0) === "[") {
@@ -89560,7 +89871,7 @@ var require_x509 = __commonJS({
               }
               name.host = host.toLowerCase();
             }
-            ok = host.length > 0;
+            ok = host.length > 0 && host.indexOf("%") === -1;
           }
           break;
         case 7:
@@ -89573,6 +89884,40 @@ var require_x509 = __commonJS({
         names.unsupported[type] = true;
       }
     }
+    function _addSmtpUtf8Mailbox(names, value) {
+      var mailbox = null;
+      try {
+        if (asn1.derToOid(value[0].value) !== _smtpUtf8MailboxOid) {
+          return;
+        }
+      } catch (e) {
+        return;
+      }
+      var wrapper = value[1];
+      if (value.length === 2 && wrapper.tagClass === asn1.Class.CONTEXT_SPECIFIC && wrapper.type === 0 && forge.util.isArray(wrapper.value) && wrapper.value.length === 1 && wrapper.value[0].tagClass === asn1.Class.UNIVERSAL && wrapper.value[0].type === asn1.Type.UTF8) {
+        try {
+          mailbox = forge.util.decodeUtf8(wrapper.value[0].value);
+        } catch (e) {
+        }
+      }
+      if (mailbox !== null && /[^\x00-\x7f]/.test(mailbox.substr(mailbox.lastIndexOf("@") + 1))) {
+        mailbox = null;
+      }
+      _addConstrainedName(names, 1, mailbox);
+    }
+    function _trimHost(host) {
+      if (typeof host === "string" && host.charAt(host.length - 1) === ".") {
+        return host.substr(0, host.length - 1);
+      }
+      return host;
+    }
+    function _parentDomain(host) {
+      var dot = host.indexOf(".");
+      return dot === -1 ? "" : _trimHost(host.substr(dot));
+    }
+    function _isMalformedHost(host) {
+      return typeof host === "string" && (host === "." || host.substr(host.length - 2) === "..");
+    }
     function _hostMatchesConstraint(host, base) {
       if (base.length === 0) {
         return true;
@@ -89582,9 +89927,9 @@ var require_x509 = __commonJS({
       }
       return host === base;
     }
-    function _nameMatchesConstraint(name, subtree) {
-      var value = name.host;
-      var base = subtree.host;
+    function _nameMatchesConstraint(name, subtree, excluded) {
+      var value = _trimHost(name.host);
+      var base = _trimHost(subtree.host);
       var i;
       switch (name.type) {
         case 1:
@@ -89603,13 +89948,13 @@ var require_x509 = __commonJS({
         case 6:
           return value !== null && _hostMatchesConstraint(value, base);
         case 4:
-          var battrs = subtree.attributes;
-          var attrs = name.attributes;
-          if (battrs.length > attrs.length) {
+          var brdns = subtree.rdns;
+          var rdns = name.rdns;
+          if (brdns.length > rdns.length) {
             return false;
           }
-          for (i = 0; i < battrs.length; ++i) {
-            if (battrs[i].type !== attrs[i].type || battrs[i].value !== attrs[i].value) {
+          for (i = 0; i < brdns.length; ++i) {
+            if (!_rdnMatches(rdns[i], brdns[i], excluded)) {
               return false;
             }
           }
@@ -89629,6 +89974,9 @@ var require_x509 = __commonJS({
           return true;
       }
       return false;
+    }
+    function _wildcardMatchesConstraint(name, subtree) {
+      return name.wildcardParent !== void 0 && subtree.host.length > 0 && subtree.host.charAt(0) !== "." && name.wildcardParent === subtree.parent;
     }
     function _nameToString(name) {
       if (name.type === 4) {
@@ -89656,9 +90004,21 @@ var require_x509 = __commonJS({
       var nc;
       var subtree;
       var typeName;
+      var directoryNames = 0;
+      for (k = 0; k < names.length; ++k) {
+        if (names[k].type === 4) {
+          ++directoryNames;
+        }
+        if (_isMalformedHost(names[k].host)) {
+          subject.unsupported[names[k].type] = true;
+        }
+      }
       for (i = 0; i < count && work.checks <= _maxNameConstraintChecks; ++i) {
         nc = constraints[i];
         work.checks += (names.length + 1) * (nc.invalid ? 1 : nc.permitted.length + nc.excluded.length + 1);
+        if (!nc.invalid) {
+          work.checks += directoryNames * nc.attributes;
+        }
       }
       if (work.checks > _maxNameConstraintChecks) {
         return {
@@ -89677,7 +90037,7 @@ var require_x509 = __commonJS({
         var all = nc.permitted.concat(nc.excluded);
         for (n = 0; n < all.length; ++n) {
           subtree = all[n];
-          if (subtree.type in subject.unsupported || !subtree.supported && subtree.type in subject.types) {
+          if (subtree.type in subject.unsupported || (!subtree.supported || _isMalformedHost(subtree.host)) && subtree.type in subject.types) {
             typeName = _generalNameTypes[subtree.type] || String(subtree.type);
             return {
               message: "Certificate name constraint of type " + typeName + " is not supported.",
@@ -89710,7 +90070,7 @@ var require_x509 = __commonJS({
           }
           for (n = 0; n < nc.excluded.length; ++n) {
             subtree = nc.excluded[n];
-            if (subtree.type === name.type && _nameMatchesConstraint(name, subtree)) {
+            if (subtree.type === name.type && (_nameMatchesConstraint(name, subtree, true) || _wildcardMatchesConstraint(name, subtree))) {
               return {
                 message: "Certificate subject name is excluded by a name constraint.",
                 error: pki2.certificateError.bad_certificate,
@@ -89722,6 +90082,31 @@ var require_x509 = __commonJS({
         }
       }
       return null;
+    }
+    function _isInvalidDate(date) {
+      return Object.prototype.toString.call(date) === "[object Date]" && isNaN(date.getTime());
+    }
+    function _checkStoreIssuer(issuer, certs, depth) {
+      var message = null;
+      var bcExt = issuer.getExtension({ id: "2.5.29.19" });
+      var keyUsageExt = issuer.getExtension({ id: "2.5.29.15" });
+      if (bcExt !== null && !bcExt.cA || keyUsageExt !== null && !keyUsageExt.keyCertSign) {
+        message = "Certificate issuer in the CA store is not a CA.";
+      } else if (bcExt !== null && "pathLenConstraint" in bcExt) {
+        var pathLen = 0;
+        for (var i = 1; i <= depth; ++i) {
+          if (!certs[i].isIssuer(certs[i])) {
+            ++pathLen;
+          }
+        }
+        if (pathLen > bcExt.pathLenConstraint) {
+          message = "Certificate basicConstraints pathLenConstraint violated.";
+        }
+      }
+      return message === null ? null : {
+        message,
+        error: pki2.certificateError.bad_certificate
+      };
     }
     pki2.verifyCertificateChain = function(caStore, chain, options) {
       if (typeof options === "function") {
@@ -89738,12 +90123,13 @@ var require_x509 = __commonJS({
       var ncCount = [];
       var ncWork = { checks: 0 };
       var last = certs[certs.length - 1];
-      if (last && !last.isIssuer(last)) {
+      if (last) {
         var anchors = caStore.getIssuer(last);
         anchors = anchors ? forge.util.isArray(anchors) ? anchors.slice() : [anchors] : [];
+        var lastDer = last.isIssuer(last) ? asn1.toDer(pki2.certificateToAsn1(last)).getBytes() : null;
         for (var ai = 0; ai < anchors.length; ++ai) {
           var anchorNc = _getNameConstraints(anchors[ai]);
-          if (anchorNc.length > 0) {
+          if (anchorNc.length > 0 && (lastDer === null || lastDer !== asn1.toDer(pki2.certificateToAsn1(anchors[ai])).getBytes())) {
             var anchorVerified = false;
             try {
               anchorVerified = anchors[ai].verify(last);
@@ -89762,6 +90148,7 @@ var require_x509 = __commonJS({
           ncList.push(certNc[cn]);
         }
       }
+      var verifyWork = 0;
       var first = true;
       var error2 = null;
       var depth = 0;
@@ -89769,8 +90156,14 @@ var require_x509 = __commonJS({
         var cert = chain.shift();
         var parent = null;
         var selfSigned = false;
+        var issuerError = null;
         if (validityCheckDate) {
-          if (validityCheckDate < cert.validity.notBefore || validityCheckDate > cert.validity.notAfter) {
+          if (_isInvalidDate(cert.validity.notBefore) || _isInvalidDate(cert.validity.notAfter)) {
+            error2 = {
+              message: "Certificate has an invalid validity date.",
+              error: pki2.certificateError.bad_certificate
+            };
+          } else if (validityCheckDate < cert.validity.notBefore || validityCheckDate > cert.validity.notAfter) {
             error2 = {
               message: "Certificate is not valid yet or has expired.",
               error: pki2.certificateError.certificate_expired,
@@ -89792,15 +90185,29 @@ var require_x509 = __commonJS({
           }
           if (parent) {
             var parents = forge.util.isArray(parent) ? parent.slice() : [parent];
+            if (chain.length > 0 || selfSigned) {
+              verifyWork += _getVerifyWork(parent.publicKey);
+            }
+            if (verifyWork > _maxChainVerifyWork) {
+              parents = [];
+              error2 = {
+                message: "Certificate chain signatures require too much work.",
+                error: pki2.certificateError.unsupported_certificate
+              };
+            }
             var verified = false;
-            while (!verified && parents.length > 0) {
-              parent = parents.shift();
+            while ((!verified || issuerError) && parents.length > 0) {
+              var candidate = parents.shift();
               try {
-                verified = parent.verify(cert);
+                if (candidate.verify(cert)) {
+                  verified = true;
+                  parent = candidate;
+                  issuerError = chain.length === 0 && !selfSigned ? _checkStoreIssuer(candidate, certs, depth) : null;
+                }
               } catch (ex) {
               }
             }
-            if (!verified) {
+            if (error2 === null && !verified) {
               error2 = {
                 message: "Certificate signature is invalid.",
                 error: pki2.certificateError.bad_certificate
@@ -89835,14 +90242,21 @@ var require_x509 = __commonJS({
             basicConstraints: true,
             nameConstraints: true
           };
+          var seen = {};
           for (var i = 0; error2 === null && i < cert.extensions.length; ++i) {
             var ext = cert.extensions[i];
-            if (ext.critical && (!(ext.name in se) || ext.name === "nameConstraints" && ext.id !== "2.5.29.30")) {
+            if (ext.id in seen) {
+              error2 = {
+                message: "Certificate has a duplicate extension.",
+                error: pki2.certificateError.bad_certificate
+              };
+            } else if (ext.critical && (!(ext.name in se) || ext.name === "nameConstraints" && ext.id !== "2.5.29.30" || ext.name === "basicConstraints" && ext.id !== "2.5.29.19")) {
               error2 = {
                 message: "Certificate has an unsupported critical extension.",
                 error: pki2.certificateError.unsupported_certificate
               };
             }
+            seen[ext.id] = true;
           }
         }
         if (error2 === null && (!first || chain.length === 0 && (!parent || selfSigned))) {
@@ -89877,6 +90291,9 @@ var require_x509 = __commonJS({
               };
             }
           }
+        }
+        if (error2 === null && issuerError && !caStore.hasCertificate(cert)) {
+          error2 = issuerError;
         }
         var vfd = error2 === null ? true : error2.error;
         var ret = options.verify ? options.verify(vfd, depth, certs) : vfd;
@@ -90080,7 +90497,7 @@ var require_pkcs12 = __commonJS({
         value: [{
           name: "CertBag.certValue[0]",
           tagClass: asn1.Class.UNIVERSAL,
-          type: asn1.Class.OCTETSTRING,
+          type: asn1.Type.OCTETSTRING,
           constructed: false,
           capture: "cert"
         }]
@@ -90221,6 +90638,7 @@ var require_pkcs12 = __commonJS({
         throw new Error("PKCS#12 authSafe content data is not an OCTET STRING.");
       }
       data = _decodePkcs7Data(data);
+      var total = { iterations: 0 };
       if (capture.mac) {
         var md2 = null;
         var macKeyBytes = 0;
@@ -90255,6 +90673,13 @@ var require_pkcs12 = __commonJS({
         if (!(macIterations >= 1)) {
           throw new Error("PKCS#12 MAC iteration count must be >= 1.");
         }
+        if (macIterations > 9007199254740991) {
+          throw new Error("PKCS#12 MAC iteration count is too large.");
+        }
+        if (macIterations > pki2.pbe.maxIterations) {
+          throw new Error("PKCS#12 MAC iteration count is greater than the maximum of " + pki2.pbe.maxIterations + " (pbe.maxIterations).");
+        }
+        total.iterations += macIterations;
         var macKey = p12.generateKey(
           password,
           macSalt,
@@ -90273,21 +90698,25 @@ var require_pkcs12 = __commonJS({
       } else if (Array.isArray(obj.value) && obj.value.length > 2) {
         throw new Error("Invalid PKCS#12. macData field present but MAC was not validated.");
       }
-      _decodeAuthenticatedSafe(pfx, data.value, strict, password);
+      _decodeAuthenticatedSafe(pfx, data.value, strict, password, total);
       return pfx;
     };
     function _decodePkcs7Data(data) {
       if (data.composed || data.constructed) {
         var value = forge.util.createBuffer();
         for (var i = 0; i < data.value.length; ++i) {
-          value.putBytes(data.value[i].value);
+          var chunk = data.value[i];
+          if (chunk.tagClass !== asn1.Class.UNIVERSAL || chunk.type !== asn1.Type.OCTETSTRING || chunk.constructed) {
+            throw new Error("PKCS#7 Data chunk is not an OCTET STRING.");
+          }
+          value.putBytes(chunk.value);
         }
         data.composed = data.constructed = false;
         data.value = value.getBytes();
       }
       return data;
     }
-    function _decodeAuthenticatedSafe(pfx, authSafe, strict, password) {
+    function _decodeAuthenticatedSafe(pfx, authSafe, strict, password, total) {
       authSafe = asn1.fromDer(authSafe, strict);
       if (authSafe.tagClass !== asn1.Class.UNIVERSAL || authSafe.type !== asn1.Type.SEQUENCE || authSafe.constructed !== true) {
         throw new Error("PKCS#12 AuthenticatedSafe expected to be a SEQUENCE OF ContentInfo");
@@ -90314,7 +90743,7 @@ var require_pkcs12 = __commonJS({
             safeContents = _decodePkcs7Data(data).value;
             break;
           case pki2.oids.encryptedData:
-            safeContents = _decryptSafeContents(data, password);
+            safeContents = _decryptSafeContents(data, password, total);
             obj.encrypted = true;
             break;
           default:
@@ -90322,11 +90751,16 @@ var require_pkcs12 = __commonJS({
             error2.contentType = asn1.derToOid(capture.contentType);
             throw error2;
         }
-        obj.safeBags = _decodeSafeContents(safeContents, strict, password);
+        obj.safeBags = _decodeSafeContents(
+          safeContents,
+          strict,
+          password,
+          total
+        );
         pfx.safeContents.push(obj);
       }
     }
-    function _decryptSafeContents(data, password) {
+    function _decryptSafeContents(data, password, total) {
       var capture = {};
       var errors = [];
       if (!asn1.validate(
@@ -90348,7 +90782,12 @@ var require_pkcs12 = __commonJS({
         throw error2;
       }
       oid = asn1.derToOid(capture.encAlgorithm);
-      var cipher = pki2.pbe.getCipher(oid, capture.encParameter, password);
+      var cipher = pki2.pbe.getCipher(
+        oid,
+        capture.encParameter,
+        password,
+        total
+      );
       var encryptedContentAsn1 = _decodePkcs7Data(capture.encryptedContentAsn1);
       var encrypted = forge.util.createBuffer(encryptedContentAsn1.value);
       cipher.update(encrypted);
@@ -90357,7 +90796,7 @@ var require_pkcs12 = __commonJS({
       }
       return cipher.output.getBytes();
     }
-    function _decodeSafeContents(safeContents, strict, password) {
+    function _decodeSafeContents(safeContents, strict, password, total) {
       if (!strict && safeContents.length === 0) {
         return [];
       }
@@ -90386,7 +90825,7 @@ var require_pkcs12 = __commonJS({
         var bagAsn1 = capture.bagValue.value[0];
         switch (bag.type) {
           case pki2.oids.pkcs8ShroudedKeyBag:
-            bagAsn1 = pki2.decryptPrivateKeyInfo(bagAsn1, password);
+            bagAsn1 = pki2.decryptPrivateKeyInfo(bagAsn1, password, total);
             if (bagAsn1 === null) {
               throw new Error(
                 "Unable to decrypt PKCS#8 ShroudedKeyBag, wrong password?"
@@ -91242,12 +91681,20 @@ var require_tls = __commonJS({
         return;
       }
       var sessionId = msg.session_id.bytes();
+      var serverName = JSON.stringify(
+        c.session.extensions.server_name.serverNameList
+      );
       var session = null;
-      if (c.sessionCache) {
-        session = c.sessionCache.getSession(sessionId);
-        if (session === null) {
+      if (sessionId.length > 0) {
+        session = c.sessionCache ? c.sessionCache.getSession(sessionId) : null;
+        if (!session) {
+          session = null;
           sessionId = "";
         } else if (session.version.major !== msg.version.major || session.version.minor > msg.version.minor) {
+          session = null;
+          sessionId = "";
+        } else if (session.serverName !== serverName || c.verifyClient === true && session.clientVerified !== true) {
+          c.sessionCache.setSession(sessionId, session);
           session = null;
           sessionId = "";
         }
@@ -91256,11 +91703,13 @@ var require_tls = __commonJS({
         sessionId = forge.random.getBytes(32);
       }
       c.session.id = sessionId;
+      c.session.serverName = serverName;
       c.session.clientHelloVersion = msg.version;
       c.session.sp = {};
       if (session) {
         c.version = c.session.version = session.version;
         c.session.sp = session.sp;
+        c.session.clientVerified = session.clientVerified;
       } else {
         var version;
         for (var i = 1; i < tls.SupportedVersions.length; ++i) {
@@ -91558,15 +92007,36 @@ var require_tls = __commonJS({
           type: tls.ContentType.handshake,
           data: tls.createCertificate(c)
         });
+        if (c.fail) {
+          return;
+        }
         tls.queue(c, record);
+      }
+      var clientKeyExchange;
+      try {
+        clientKeyExchange = tls.createClientKeyExchange(c);
+      } catch (ex) {
+        return c.error(c, {
+          message: "Could not encrypt the premaster secret with the server certificate's public key.",
+          cause: ex,
+          send: true,
+          alert: {
+            level: tls.Alert.Level.fatal,
+            description: tls.Alert.Description.bad_certificate
+          }
+        });
       }
       record = tls.createRecord(c, {
         type: tls.ContentType.handshake,
-        data: tls.createClientKeyExchange(c)
+        data: clientKeyExchange
       });
       tls.queue(c, record);
       c.expect = SER;
+      var session = c.session;
       var callback = function(c2, signature) {
+        if (c2.fail || c2.session !== session) {
+          return;
+        }
         if (c2.session.certificateRequest !== null && c2.session.clientCertificate !== null) {
           tls.queue(c2, tls.createRecord(c2, {
             type: tls.ContentType.handshake,
@@ -91658,6 +92128,9 @@ var require_tls = __commonJS({
       ++c.handshakes;
       c.peerCertificate = client ? c.session.serverCertificate : c.session.clientCertificate;
       tls.flush(c);
+      if (c.fail || !c.open) {
+        return;
+      }
       c.isConnected = true;
       c.connected(c);
       c.process();
@@ -92559,11 +93032,14 @@ var require_tls = __commonJS({
           return session;
         };
         rval.setSession = function(sessionId, session) {
-          if (rval.order.length === rval.capacity) {
-            var key3 = rval.order.shift();
-            delete rval.cache[key3];
-          }
           var key3 = forge.util.bytesToHex(sessionId);
+          var index = rval.order.indexOf(key3);
+          if (index !== -1) {
+            rval.order.splice(index, 1);
+          }
+          if (rval.order.length === rval.capacity) {
+            delete rval.cache[rval.order.shift()];
+          }
           rval.order.push(key3);
           rval.cache[key3] = session;
         };
@@ -92618,15 +93094,20 @@ var require_tls = __commonJS({
           ex.origin = ex.origin || (c2.entity === tls.ConnectionEnd.client ? "client" : "server");
           if (ex.send) {
             tls.queue(c2, tls.createAlert(c2, ex.alert));
-            tls.flush(c2);
           }
           var fatal = ex.fatal !== false;
           if (fatal) {
             c2.fail = true;
           }
-          options.error(c2, ex);
-          if (fatal) {
-            c2.close(false);
+          try {
+            if (ex.send) {
+              tls.flush(c2);
+            }
+          } finally {
+            options.error(c2, ex);
+            if (fatal) {
+              c2.close(false);
+            }
           }
         },
         deflate: options.deflate || null,
@@ -92730,6 +93211,20 @@ var require_tls = __commonJS({
         }
         return rval;
       };
+      var _findSession = function() {
+        var count = Math.max(c.sessionCache.order.length || 0, 1);
+        for (var i = 0; i < count; ++i) {
+          var session = c.sessionCache.getSession();
+          if (!session) {
+            break;
+          }
+          if (session.virtualHost === c.virtualHost) {
+            return session;
+          }
+          c.sessionCache.setSession(session.id, session);
+        }
+        return null;
+      };
       c.handshake = function(sessionId) {
         if (c.entity !== tls.ConnectionEnd.client) {
           c.error(c, {
@@ -92752,12 +93247,17 @@ var require_tls = __commonJS({
             if (c.sessionCache) {
               session = c.sessionCache.getSession(sessionId);
             }
-            if (session === null) {
+            if (session && (session.virtualHost || null) !== c.virtualHost) {
+              c.sessionCache.setSession(sessionId, session);
+              session = null;
+            }
+            if (!session) {
+              session = null;
               sessionId = "";
             }
           }
-          if (sessionId.length === 0 && c.sessionCache) {
-            session = c.sessionCache.getSession();
+          if (sessionId.length === 0 && c.sessionCache && c.virtualHost) {
+            session = _findSession();
             if (session !== null) {
               sessionId = session.id;
             }
@@ -92833,6 +93333,9 @@ var require_tls = __commonJS({
         return rval;
       };
       c.prepare = function(data) {
+        if (!c.open || c.handshakes === 0) {
+          return false;
+        }
         tls.queue(c, tls.createRecord(c, {
           type: tls.ContentType.application_data,
           data: forge.util.createBuffer(data)
@@ -92858,11 +93361,18 @@ var require_tls = __commonJS({
         return tls.flush(c);
       };
       c.close = function(clearFail) {
-        if (!c.fail && c.sessionCache && c.session) {
+        if (!c.fail && c.sessionCache && c.session && !c.handshaking && c.handshakes > 0) {
+          var clientVerified = c.session.resuming ? c.session.clientVerified === true : !!c.peerCertificate;
+          if (c.entity !== tls.ConnectionEnd.server) {
+            clientVerified = false;
+          }
           var session = {
             id: c.session.id,
             version: c.session.version,
-            sp: c.session.sp
+            sp: c.session.sp,
+            virtualHost: c.virtualHost,
+            serverName: c.session.serverName,
+            clientVerified
           };
           session.sp.keys = null;
           c.sessionCache.setSession(session.id, session);
@@ -93006,6 +93516,9 @@ var require_aesCipherSuites = __commonJS({
       if (record.version.minor === tls.Versions.TLS_1_0.minor) {
         iv = s.cipherState.init ? null : s.cipherState.iv;
       } else {
+        if (record.fragment.length() < 16) {
+          return false;
+        }
         iv = record.fragment.getBytes(16);
       }
       s.cipherState.init = true;
@@ -95768,6 +96281,9 @@ var require_pkcs7 = __commonJS({
           } else {
             date = asn1.generalizedTimeToDate(date);
           }
+        }
+        if (isNaN(+date)) {
+          throw new Error("Invalid signingTime attribute.");
         }
         if (date >= jan_1_1950 && date < jan_1_2050) {
           value = asn1.create(
